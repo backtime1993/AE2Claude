@@ -145,13 +145,22 @@ class PreviewDeadlineTests(unittest.TestCase):
 
 
 class StressHostSelectionTests(unittest.TestCase):
+    def test_jsx_pressure_uses_the_same_default_endpoint_as_the_bridge(self):
+        with patch.object(stress_test.AEBridge, '_check_connection'):
+            with stress_test.AEBridge() as bridge:
+                expected = bridge._base_url + '/jsx'
+        response = io.BytesIO(json.dumps({'ok': True, 'result': '26.5'}).encode())
+        with patch.object(stress_test.urllib.request, 'urlopen', return_value=response) as send:
+            self.assertTrue(stress_test.post_jsx('app.version')['ok'])
+        self.assertEqual(send.call_args.args[0].full_url, expected)
+
     def test_wrong_host_is_rejected_before_any_pressure_or_fixture_write(self):
         for pin_version, jsx_version in [("27.0x58", "25.6.4x3"), ("25.6.4x3", "27.0x58")]:
             with self.subTest(pin=pin_version, jsx=jsx_version):
                 with tempfile.TemporaryDirectory() as directory:
                     output = str(Path(directory) / "report.json")
                     def health(url):
-                        if ":8089/" in url:
+                        if ":18889/" in url:
                             return {"status": "ok", "module_available": True}
                         package = json.loads((stress_test.ROOT / "extensions/pin-clicker/package.json").read_text(encoding="utf-8"))
                         return {"ok": True, "extension_version": package["version"], "ae": {"version": pin_version}}
