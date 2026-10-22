@@ -10,6 +10,7 @@
 #include "../CoreSDK/TaskUtilsQuiet.h"
 #include "../CoreSDK/UtilitySuites.h"
 #include "../CoreSDK/NativeAutomationValidation.h"
+#include "../CoreSDK/NativeWindow.h"
 #include <set>
 #include <filesystem>
 #include <deque>
@@ -1313,10 +1314,9 @@ void bindStreamUtils(py::module_& m)
     // Force AE to process pending changes (via PostMessage to wake event loop)
     m.def("refresh_ui", []() -> std::string {
 #ifdef AE_OS_WIN
-        HWND aeWnd = FindWindowW(L"AE_CApplication_26.1", NULL);
-        if (!aeWnd) aeWnd = FindWindowW(L"AE_CApplication_25.0", NULL);
-        if (aeWnd) PostMessageW(aeWnd, WM_NULL, 0, 0);
-        return "ok";
+        HWND aeWnd = AE2ClaudeFindMainWindow();
+        if (!aeWnd) return "ERR:ae_window_not_found";
+        return PostMessageW(aeWnd, WM_NULL, 0, 0) ? "ok" : "ERR:ui_refresh_failed";
 #else
         return "ok";
 #endif

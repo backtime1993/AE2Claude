@@ -44,6 +44,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./artifacts/tests/native-queue-test.exe 2>&1 | Tee-Object artifacts/tests/native-queue.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cl /nologo /std:c++17 /EHsc /W4 /WX /Fe:artifacts/tests/native-window-test.exe /Fo:artifacts/tests/native-window-test.obj tests/native_window_test.cpp user32.lib 2>&1 | Tee-Object artifacts/tests/native-window-build.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./artifacts/tests/native-window-test.exe 2>&1 | Tee-Object artifacts/tests/native-window.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cl /nologo /std:c++17 /EHsc /W4 /WX /Fe:artifacts/tests/native-automation-test.exe /Fo:artifacts/tests/native-automation-test.obj tests/native_automation_test.cpp 2>&1 | Tee-Object artifacts/tests/native-automation-build.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./artifacts/tests/native-automation-test.exe 2>&1 | Tee-Object artifacts/tests/native-automation.txt

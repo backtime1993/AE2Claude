@@ -4,6 +4,7 @@ param(
     [string]$Mode = 'Verify',
     [string[]]$Target,
     [switch]$AllSupported,
+    [string]$AdobeRoot = (Join-Path $env:ProgramFiles 'Adobe'),
     [string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot)
 )
 
@@ -19,6 +20,7 @@ if (-not (Test-Path -LiteralPath $sourceAex -PathType Leaf)) {
 
 $supportedNames = @(
     'Adobe After Effects (Beta)',
+    'Adobe After Effects 2026',
     'Adobe After Effects 2025',
     'Adobe After Effects 2024',
     'Adobe After Effects 2023'
@@ -30,7 +32,7 @@ function Resolve-Targets {
         $selected = @($Target)
     } elseif ($AllSupported) {
         foreach ($name in $supportedNames) {
-            $support = Join-Path (Join-Path 'C:\Program Files\Adobe' $name) 'Support Files'
+            $support = Join-Path (Join-Path $AdobeRoot $name) 'Support Files'
             $plugin = Join-Path $support 'Plug-ins\AE2Claude.aex'
             $python = Join-Path $support 'python312.dll'
             if ((Test-Path -LiteralPath $plugin -PathType Leaf) -or (Test-Path -LiteralPath $python -PathType Leaf)) {
@@ -48,7 +50,14 @@ function Resolve-Targets {
             }
         }
         if ($selected.Count -eq 0) {
-            $selected = @('Adobe After Effects (Beta)')
+            # Prefer Beta when installed, otherwise the newest supported release.
+            foreach ($name in $supportedNames) {
+                $support = Join-Path (Join-Path $AdobeRoot $name) 'Support Files'
+                if (Test-Path -LiteralPath $support -PathType Container) {
+                    $selected = @($name)
+                    break
+                }
+            }
         }
     }
 
@@ -57,7 +66,7 @@ function Resolve-Targets {
         if ($supportedNames -notcontains $name) {
             throw "Unsupported or ambiguous target: $name"
         }
-        $support = Join-Path (Join-Path 'C:\Program Files\Adobe' $name) 'Support Files'
+        $support = Join-Path (Join-Path $AdobeRoot $name) 'Support Files'
         if (Test-Path -LiteralPath $support -PathType Container) {
             $resolved += [pscustomobject]@{ name = $name; support = $support }
         } elseif ($Target) {

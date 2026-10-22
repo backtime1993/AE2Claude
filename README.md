@@ -5,6 +5,7 @@
 **当前版本：AE2Claude 4.5.0**。
 [下载 Windows x64 完整发布包](https://github.com/backtime1993/AE2Claude/releases/tag/v4.5.0)。
 当前实机验收基线：Windows x64 · After Effects 2025 25.6.4x3 / Beta 27.0x58 · Python 3.12。
+AE 2026（26.x）已加入安装目标及窗口识别；当前机器未发现正式版安装，真机加载待验证。
 
 ## 主要能力
 
@@ -19,7 +20,7 @@
 
 1. 获取仓库，在仓库目录运行 `uv sync --locked`。
 2. 完整 Windows 发布包已含 `build/Release/AE2Claude.aex`；源码用户按 [构建说明](docs/BUILDING.md) 编译。单独的 Python wheel 不包含原生插件。
-3. 将 Python 3.12 的 `python312.dll` 放到 AE 的 `Support Files` 目录，关闭 AE，再运行 `deploy.bat`。默认目标为 Beta；其他安装可传完整产品名。
+3. 将 Python 3.12 的 `python312.dll` 放到 AE 的 `Support Files` 目录，关闭 AE，再运行 `deploy.bat`。默认优先 Beta，未安装 Beta 时选择最新受支持正式版；AE 2026 使用 `deploy.bat "Adobe After Effects 2026"`。
 4. 重启 AE，将 [MCP 配置模板](.mcp.json.template) 中的路径改成仓库绝对路径，添加到客户端。
 
 Codex 可安装仓库内的[单入口插件](.codex-plugin/plugin.json)。先运行 `uv sync` 安装锁定依赖；MCP 启动使用 `uv run --no-sync`，不安装依赖、不启动 AE。原生插件仍需完成上述安装。

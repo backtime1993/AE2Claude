@@ -28,7 +28,7 @@ SHA-256；在更换版本后重新构建，不能凭磁盘上存在 AEX 就当�
 2. 在新版本仓库运行 `uv sync --locked`；如使用 PinClicker，在
    `extensions/pin-clicker` 运行 `npm ci --omit=dev --no-audit --no-fund`。
 3. 确保目标 AE 的 `Support Files/python312.dll` 存在，关闭目标 AE。
-4. 运行 `deploy.bat`（默认 Beta）或 `deploy.bat "Adobe After Effects 2025"`。
+4. 运行 `deploy.bat`（优先已安装 Beta，否则最新受支持正式版）或 `deploy.bat "Adobe After Effects 2026"`。
    同步包括 AEX、server、bridge、`ae_native_protocol.py`、旧 CLI、scripts 和 presets。
 5. 在重启前用以下命令逐文件核验，再启动 AE 并重启 MCP 客户端：
 
@@ -68,3 +68,20 @@ and backup before launching AE. Close AE before deployment.
 PiPL preprocessing uses UTF-8 MSBuild Exec tasks and relative intermediate names;
 space-containing and Chinese project paths are supported. C4700, C4715, C4302,
 C4311 and C4286 diagnostics are build errors instead of ignored warnings.
+
+
+### AE 2026（26.x）
+
+安装器支持 `Adobe After Effects 2026`，`-AllSupported` 会检查已部署插件或
+Python DLL 的 2026 安装。自定义 Adobe 产品父目录使用
+`pwsh -File tools/sync-installation.ps1 -Mode Apply -Target "Adobe After Effects 2026" -AdobeRoot "D:\Adobe"`。
+弹窗诊断默认识别标准 Adobe 目录中的 2023–2026 与 Beta；自定义目录需在 MCP
+进程设置 `AE2CLAUDE_UI_EXE` 为实际 AfterFX.exe 的完整路径。多个 AE 实例同时运行时
+诊断拒绝猜测目标；该变量可将诊断限定到一个安装。原生界面刷新仅匹配插件所在进程，
+不再依赖窗口类的次版本号。
+
+2026 真机验收：先 Verify 安装哈希，再启动正式版，设置
+`AE2CLAUDE_LIVE_TEST=1`、`AE2CLAUDE_EXPECTED_AE_MAJOR=26` 后运行
+`uv run python -m unittest discover -s tests -p test_live_ae27.py -v`。
+该历史文件名包含 27，但主版本断言由环境变量指定；PinClicker 检查另需扩展可用。
+源码回归和原生构建通过不能替代 26.x 的真实加载、工程读取和原生操作验收。
