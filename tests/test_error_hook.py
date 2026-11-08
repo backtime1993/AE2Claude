@@ -49,6 +49,22 @@ console.log(JSON.stringify({result,events}));"""
     def test_client_server_guards_match(self):
         self.assertEqual(server_wrap('x'), _wrap_jsx_for_structured_errors('x'))
 
+    def test_jsx_never_arms_automatic_dialog_dismissal(self):
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def read(self): return json.dumps({'ok': True, 'result': '42'}).encode()
+        for server_wraps in (False, True):
+            with self.subTest(server_wraps=server_wraps):
+                ae = AEBridge.__new__(AEBridge)
+                ae._base_url = 'http://127.0.0.1:8089'
+                ae.health = {'features': {'wrapsJsxErrors': server_wraps}}
+                with patch.object(ae, '_arm_script_dialog_watchdog') as arm, patch('ae_bridge._local_urlopen', return_value=Response()) as request:
+                    self.assertEqual(ae.run_jsx('6*7'), '42')
+                    arm.assert_not_called()
+                    if not server_wraps:
+                        self.assertIn(b'beginSuppressDialogs', request.call_args.args[0].data)
+
     def test_client_catches_guard_result_from_old_server_without_watchdog(self):
         class Response:
             def __enter__(self): return self

@@ -629,9 +629,10 @@ class AEBridge:
         """
         started = time.monotonic()
         server_wraps = getattr(self, 'health', {}).get('features', {}).get('wrapsJsxErrors', False)
-        # Modern bridges catch both parse and runtime errors inside eval. Avoid
-        # a CEP HTTP round trip for every JSX; legacy bridges retain the watchdog.
-        request_id = None if server_wraps else self._arm_script_dialog_watchdog(timeout)
+        # Both paths use structured error wrapping. Do not arm the legacy CEP
+        # auto-dismiss watchdog: it can race desktop inspection and swallow an
+        # unrelated modal. Visible dialogs are handled explicitly after reading.
+        request_id = None
         data = (code if server_wraps else _wrap_jsx_for_structured_errors(code)).encode('utf-8')
         req = urllib.request.Request(
             f'{self._base_url}/jsx',
