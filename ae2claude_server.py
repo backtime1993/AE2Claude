@@ -13,8 +13,10 @@ from multiprocessing.connection import Listener
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
-_AE_PORT = 18889
-_AE_PIPE = r"\\.\pipe\PyShiftAEBridge"
+from ae_bridge import installed_bridge_port
+
+_AE_PORT = installed_bridge_port(__file__)
+_AE_PIPE = r"\\.\pipe\PyShiftAEBridge2025" if _AE_PORT == 18925 else r"\\.\pipe\PyShiftAEBridge"
 BRIDGE_VERSION = "4.5.0"
 _JSX_ERROR_KEY = "__ae2claude_error__"
 _EXECUTION_LOCK = threading.Lock()

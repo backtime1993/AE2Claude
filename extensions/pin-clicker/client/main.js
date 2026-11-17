@@ -1,5 +1,5 @@
 /* AE2Claude PinClicker — CEP extension main
- * Exposes HTTP on 127.0.0.1:8891:
+ * Serves loopback port 8891 in Beta or 8925 in After Effects 2025.
  *   GET  /health                       -> {ok, port, ae_version}
  *   POST /eval        {code}           -> {result}
  *   GET  /viewer-state                 -> {comp_name, zoom, panel_rect, view_center_screen, comp_to_screen}
@@ -15,9 +15,10 @@
 (function () {
     'use strict';
 
-    const PORT = 8891;
-
     const cs = new CSInterface();
+    const hostVersion = String(cs.getHostEnvironment().appVersion);
+    const hostSeries = hostVersion.match(/^\d+\.\d+/);
+    const PORT = parseInt(hostVersion, 10) === 25 ? 8925 : 8891;
     const logEl = document.getElementById('log');
     const statusEl = document.getElementById('status');
     const endpointEl = document.getElementById('endpoint');
@@ -152,7 +153,7 @@
                         const n = GetClassNameA(hwnd, classBuf, 255);
                         cls = classBuf.toString('utf8', 0, Math.max(0, n));
                     } catch (_) {}
-                    if (cls.indexOf('AE_CApplication') !== 0) return 1;
+                    if (!hostSeries || cls !== 'AE_CApplication_' + hostSeries[0]) return 1;
                     try {
                         const n = GetWindowTextA(hwnd, textBuf, 511);
                         text = textBuf.toString('utf8', 0, Math.max(0, n));
@@ -1332,10 +1333,7 @@
 
     async function handleReloadSelf() {
         log('reload-self requested; closing server then reloading');
-        try {
-            if (httpServer && httpServer.closeAllConnections) httpServer.closeAllConnections();
-            if (httpServer) httpServer.close();
-        } catch (e) { log('reload close error: ' + e.message); }
+        stopServer();
         setTimeout(function () { try { window.location.reload(); } catch (_) {} }, 400);
         return { ok: true, reloading_in_ms: 400 };
     }
@@ -1384,24 +1382,22 @@
             log('HTTP listening on ' + JSON.stringify(addr));
             initMouse();
         });
-        // Keep the Node event loop alive even if the panel is minimized/hidden.
-        setInterval(function(){}, 60000);
+
     }
 
-    // Expose a shutdown hook on the window so subsequent reloads can close
-    // the previous server before re-listening. Not stored on the JS heap
-    // (which is reset on reload) — on `window` which CEF keeps alive.
-    if (window.__ae2claude_prior_server) {
+    // CEP can keep the renderer process alive after the document reloads.
+    // Release this document's loopback listener while its Node context exists.
+    function stopServer() {
+        const server = httpServer;
+        httpServer = null;
+        if (!server) return;
         try {
-            log('detected prior httpServer from reload; closing before bind');
-            const prior = window.__ae2claude_prior_server;
-            try { if (prior.closeAllConnections) prior.closeAllConnections(); } catch (_) {}
-            prior.close();
-        } catch (e) { log('prior close error: ' + e.message); }
-        window.__ae2claude_prior_server = null;
+            if (server.closeAllConnections) server.closeAllConnections();
+            server.close();
+        } catch (err) { log('server shutdown: ' + err.message); }
     }
 
+    window.addEventListener('beforeunload', stopServer);
     startServer();
-    window.__ae2claude_prior_server = httpServer;
     log('panel booted');
 })();

@@ -20,6 +20,7 @@ AE Bridge - Universal After Effects Automation via PyShiftAE
 依赖: 无外部依赖 (仅 Python 标准库)
 """
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
 import sys
@@ -33,6 +34,19 @@ import http.client
 from typing import Optional, List, Dict, Any, Tuple, Union
 
 __version__ = "4.5.0"
+
+def installed_bridge_port(script_path):
+    installation = Path(script_path).resolve().parent.parent.parent.name.casefold()
+    return 18925 if installation == "adobe after effects 2025" else 18889
+
+
+def configured_bridge_port():
+    return int(os.environ.get("AE2CLAUDE_PORT", installed_bridge_port(__file__)))
+
+
+def pin_port_for_bridge(port):
+    return 8925 if port == 18925 else 8891
+
 
 _JSX_ERROR_KEY = "__ae2claude_error__"
 
@@ -504,7 +518,7 @@ class AEBridge:
             ae.end_undo()
     """
 
-    def __init__(self, port: int = 18889, timeout: int = 30,
+    def __init__(self, port: Optional[int] = None, timeout: int = 30,
                  auto_dismiss: bool = False, **_ignored):
         """
         Args:
@@ -512,6 +526,7 @@ class AEBridge:
             timeout: HTTP 请求超时秒数
             auto_dismiss: 是否启动 Dialog Dismisser 后台线程
         """
+        port = configured_bridge_port() if port is None else port
         self.port = port
         self.timeout = timeout
         self._base_url = f"http://127.0.0.1:{port}"
@@ -568,14 +583,14 @@ class AEBridge:
     # ── Core JSX Executor ──────────────────────────────────
 
     @staticmethod
-    def _pin_request(path: str, payload: dict = None, timeout: float = 0.5) -> dict:
+    def _pin_request(path: str, payload: dict = None, timeout: float = 0.5, bridge_port: Optional[int] = None) -> dict:
         data = None
         headers = {}
         if payload is not None:
             data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
             headers['Content-Type'] = 'application/json'
         req = urllib.request.Request(
-            f'http://127.0.0.1:8891{path}', data=data, headers=headers
+            f'http://127.0.0.1:{pin_port_for_bridge(configured_bridge_port() if bridge_port is None else bridge_port)}{path}', data=data, headers=headers
         )
         with _local_urlopen(req, timeout=timeout) as resp:
             return _read_bridge_response(resp)
@@ -588,7 +603,7 @@ class AEBridge:
                 {
                     'request_id': request_id,
                     'timeout_ms': max(1000, min(120000, int(timeout_ms))),
-                },
+                }, bridge_port=self.port,
             )
             return request_id
         except Exception:
@@ -598,7 +613,7 @@ class AEBridge:
         if not request_id:
             return None
         try:
-            status = self._pin_request('/script-dialog-watchdog-status')
+            status = self._pin_request('/script-dialog-watchdog-status', bridge_port=self.port)
         except Exception:
             return None
         return status if status.get('request_id') == request_id else None

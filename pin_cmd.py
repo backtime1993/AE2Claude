@@ -24,7 +24,9 @@ _pin_spec.loader.exec_module(_pin_module)
 PinPlacer, CEPError = _pin_module.PinPlacer, _pin_module.CEPError
 
 
-CEP = "http://127.0.0.1:8891"
+from ae_bridge import configured_bridge_port, pin_port_for_bridge
+
+CEP = f"http://127.0.0.1:{pin_port_for_bridge(configured_bridge_port())}"
 
 
 def _resolve_layer(pl, layer_name):
