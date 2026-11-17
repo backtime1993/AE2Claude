@@ -954,15 +954,17 @@ return lines.join("\n");
 
     def get_overview(self, layer_limit: int = 40) -> dict:
         """Read a coherent project/active-comp summary in one dispatch; bound layer traversal in AE."""
-        if type(layer_limit) is not int or not 1 <= layer_limit <= 200:
-            raise ValueError('layer_limit must be an integer in 1..200')
+        if type(layer_limit) is not int or not 0 <= layer_limit <= 200:
+            raise ValueError('layer_limit must be an integer in 0..200')
         return json.loads(self.run_jsx(
             '(function(){var p=app.project;var c=p.activeItem;var comp=null;var rows=[];var count=0;'
             'if(c instanceof CompItem){count=c.numLayers;comp={id:c.id,name:c.name,'
-            'width:c.width,height:c.height,fps:1/c.frameDuration,duration:c.duration,numLayers:count};'
+            'width:c.width,height:c.height,fps:1/c.frameDuration,duration:c.duration,numLayers:count,'
+            'time:c.time,workAreaStart:c.workAreaStart,workAreaDuration:c.workAreaDuration};'
             f'for(var i=1;i<=Math.min(count,{layer_limit});i++){{var l=c.layer(i);'
-            'rows.push({id:l.id,index:i,name:l.name,startTime:l.startTime,outPoint:l.outPoint,label:l.label});}}'
-            'return JSON.stringify({ok:true,project:{numItems:p.numItems,file:p.file?p.file.fsName:"unsaved"},'
+            'rows.push({id:l.id,index:i,name:l.name,startTime:l.startTime,outPoint:l.outPoint,label:l.label,selected:l.selected});}}'
+            'return JSON.stringify({ok:true,aeVersion:app.version,project:{numItems:p.numItems,'
+            'file:p.file?p.file.fsName:"unsaved",dirty:typeof p.dirty==="boolean"?p.dirty:null},'
             'comp:comp,layers:rows,layerCount:count,truncated:rows.length<count});})();'
         ))
 

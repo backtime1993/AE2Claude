@@ -321,9 +321,9 @@ def ae_diagnose() -> dict[str, Any]:
 
 @mcp.tool()
 def ae_overview(layer_limit: int = 40) -> dict[str, Any]:
-    """Read the current project, active composition, and a bounded layer summary."""
+    """Read current project path/dirty flag, active comp, time, work area and a bounded layer summary in one dispatch. layer_limit=0 skips layers."""
     require_enabled()
-    layer_limit = max(1, min(layer_limit, 200))
+    layer_limit = 0 if layer_limit == 0 else max(1, min(layer_limit, 200))
     with bridge() as ae:
         return ae.get_overview(layer_limit)
 
