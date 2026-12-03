@@ -15,6 +15,13 @@ async function main() {
     }
     if (request.method !== 'probe' && !methods.has(request.method)) throw new Error('Unknown input method');
     const koffi = require(path.join(__dirname, '..', 'node_modules', 'koffi'));
+    // node.exe is normally DPI-unaware. The CEP API accepts physical pixels,
+    // so opt this one-shot worker's main thread into per-monitor coordinates.
+    const user32 = koffi.load('user32.dll');
+    const setDpi = user32.func('intptr_t SetThreadDpiAwarenessContext(intptr_t)');
+    if (!setDpi(-4) && !setDpi(-3)) {
+        throw new Error('Cannot enable per-monitor DPI awareness for external input');
+    }
     const createNative = require('./input-native.cjs');
     const args = Array.isArray(request.args) ? request.args : [];
     const guarded = require('./input-budget.cjs').checkBudget(request.method, args);
