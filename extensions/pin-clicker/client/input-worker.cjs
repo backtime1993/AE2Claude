@@ -15,10 +15,29 @@ async function main() {
     }
     if (request.method !== 'probe' && !methods.has(request.method)) throw new Error('Unknown input method');
     const koffi = require(path.join(__dirname, '..', 'node_modules', 'koffi'));
-    const runtime = require('./input-native.cjs')(koffi);
-    const result = request.method === 'probe'
-        ? { napi: Number(process.versions.napi), nodeMajor: Number(process.versions.node.split('.')[0]) }
-        : await runtime[request.method].apply(null, Array.isArray(request.args) ? request.args : []);
+    const createNative = require('./input-native.cjs');
+    const args = Array.isArray(request.args) ? request.args : [];
+    const guarded = require('./input-budget.cjs').checkBudget(request.method, args);
+    const run = track => {
+        const runtime = createNative(koffi, track, request.hostSeries);
+        return request.method === 'probe'
+            ? { napi: Number(process.versions.napi), nodeMajor: Number(process.versions.node.split('.')[0]) }
+            : runtime[request.method](...args);
+    };
+    let result;
+    if (guarded) {
+        // Write intent before a down, acknowledge an up only after SendInput.
+        const fd = fs.openSync(request.journal, 'a');
+        const record = Buffer.alloc(2);
+        try {
+            result = await run((control, down) => {
+                record.writeInt16LE(down ? control : -control);
+                if (fs.writeSync(fd, record) !== record.length) throw new Error('Incomplete input journal write');
+            });
+        } finally { fs.closeSync(fd); }
+    } else {
+        result = await run();
+    }
     process.stdout.write(JSON.stringify({ ok: true, result }));
 }
 main().catch(function (error) {

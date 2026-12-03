@@ -124,3 +124,5 @@ jobs:
           cache-dependency-path: extensions/pin-clicker/package-lock.json
       - run: npm ci --omit=dev --no-audit --no-fund
       - run: npm run check
+      - run: node ../../tests/pinclicker_review_test.js ../..
+      - run: node ../../tests/pinclicker_legacy_runtime_test.cjs

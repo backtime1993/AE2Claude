@@ -54,11 +54,18 @@ and create `input-runtime.json` in the installed extension directory:
 
 This explicit configuration enables a hidden, one-shot Node worker over stdin/stdout;
 it opens no additional network listener and uses the same native input implementation.
-The worker is bounded to 30 seconds per call. Each call starts a process, so input
+The CEP call has a 30-second deadline. Clicks, drags and key sequences with more
+than 25 seconds of scheduled delays are rejected before sending input. A separate
+supervisor starts the input worker, records down/up transitions in a temporary
+journal and releases outstanding controls if the worker exits or times out. Each call starts a process, so input
 operations have additional latency. Current runtimes with N-API 8+ stay in-process.
 No executable is downloaded or discovered automatically. Missing/invalid configuration
 keeps input unavailable with a diagnostic in `/health`; `input_backend` reports
 `external-node` or `in-process` after successful initialization.
+
+For installations running multiple AE releases, an optional `hostPorts` map in
+the same file selects a loopback port by host major.minor (for example,
+`"hostPorts": {"25.6": 8925}`). The default port is 8891.
 
 Restart AE after deploying the changed extension files. Verify `/health` and a real
 operation: readiness alone does not prove that Windows accepted input into the target.
@@ -70,4 +77,4 @@ panel to reload (panel JS is not hot-reloaded).
 
 `client/main.js` loads `koffi` from local `node_modules` and defines an `INPUT`
 struct that matches Windows x64 layout. Mouse clicks use `MOUSEEVENTF_ABSOLUTE`
-over the primary screen — caller must pass physical screen pixels.
+over the virtual desktop — caller must pass physical screen pixels.

@@ -15,7 +15,8 @@
 (function () {
     'use strict';
 
-    const PORT = 8891;
+    let PORT = 8891;
+    let hostSeries = null;
 
     const cs = new CSInterface();
     const logEl = document.getElementById('log');
@@ -72,6 +73,20 @@
     }
 
     try {
+        const env = cs.getHostEnvironment();
+        const series = String(env.appVersion).match(/^\d+\.\d+/);
+        hostSeries = series && series[0];
+    } catch (_) {}
+    try {
+        const root = cs.getSystemPath(SystemPath.EXTENSION);
+        const configPath = path.join(root, 'input-runtime.json');
+        if (fs.existsSync(configPath)) {
+            const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+            const port = config.hostPorts && config.hostPorts[hostSeries];
+            if (Number.isInteger(port) && port > 0 && port < 65536) PORT = port;
+        }
+    } catch (err) { log('Endpoint configuration: ' + err.message); }
+    try {
         const packagePath = path.join(cs.getSystemPath(SystemPath.EXTENSION), 'package.json');
         extensionVersion = JSON.parse(fs.readFileSync(packagePath, 'utf8')).version || 'unknown';
     } catch (err) {
@@ -106,7 +121,7 @@
         try {
             const extRoot = cs.getSystemPath(SystemPath.EXTENSION);
             const createRuntime = cep_node.require(path.join(extRoot, 'client', 'input-runtime.cjs'));
-            const runtime = createRuntime(extRoot, { napi: Number(process.versions.napi || 0) });
+            const runtime = createRuntime(extRoot, { napi: Number(process.versions.napi || 0), hostSeries: hostSeries });
             inputBackend = runtime.backend;
             sendInputClick = runtime.sendInputClick;
             sendInputDrag = runtime.sendInputDrag;
@@ -174,17 +189,25 @@
 
     async function handleHealth() {
         const v = await aeVersion();
-        const windowInfo = getAEWindowRect ? getAEWindowRect() : { error: 'window_runtime_unavailable' };
+        let windowInfo = { error: 'window_runtime_unavailable' };
+        let inputError = mouseLoadError;
+        if (getAEWindowRect) {
+            try {
+                windowInfo = getAEWindowRect();
+                if (windowInfo.error) inputError = windowInfo.error;
+            }
+            catch (err) { inputError = err.message || String(err); }
+        }
         return {
             ok: true,
             port: PORT,
             extension_version: extensionVersion,
             ae: v,
             window: windowInfo,
-            mouse_ready: !!sendInputClick,
-            keyboard_ready: !!sendKeySequence,
-            focus_ready: !!focusAEWindow,
-            mouse_error: mouseLoadError,
+            mouse_ready: !inputError && !!sendInputClick,
+            keyboard_ready: !inputError && !!sendKeySequence,
+            focus_ready: !inputError && !!focusAEWindow,
+            mouse_error: inputError,
             input_backend: inputBackend,
             session_active: !!session,
             script_dialog_watchdog: scriptDialogWatchdog

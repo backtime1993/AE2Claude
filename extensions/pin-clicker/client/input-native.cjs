@@ -1,5 +1,5 @@
 'use strict';
-module.exports = function createNativeRuntime(koffi) {
+module.exports = function createNativeRuntime(koffi, track, hostSeries) {
     let sendInputClick, sendInputDrag, sendKeySequence, focusAEWindow, enumerateAEWindows, enumerateAETopWindows, dismissAEScriptDialogs, getAEWindowRect;
     const user32 = koffi.load('user32.dll');
     const kernel32 = koffi.load('kernel32.dll');
@@ -13,7 +13,27 @@ module.exports = function createNativeRuntime(koffi) {
     // Skip koffi structs — Windows INPUT layout needs explicit padding that
     // koffi struct declarations are awkward about. Use raw 40-byte Buffers.
     const INPUT_SIZE = 40;
-    const SendInput = user32.func('uint32 SendInput(uint32, _In_ void*, int32)');
+    const inject = user32.func('uint32 SendInput(uint32, _In_ void*, int32)');
+    const getKeyState = user32.func('int16 GetAsyncKeyState(int32)');
+    const held = new Set();
+    function SendInput(count, input, size) {
+        if (!track) return inject(count, input, size);
+        const flags = input.readUInt32LE(20);
+        const keyboard = input.readUInt32LE(0) === 1;
+        if (!keyboard && !(flags & (0x02 | 0x04 | 0x20 | 0x40))) return inject(count, input, size);
+        const { LEFT, MIDDLE } = require('./input-guard.cjs');
+        const control = keyboard ? input.readUInt16LE(8) : (flags & (0x20 | 0x40) ? MIDDLE : LEFT);
+        const down = keyboard ? !(input.readUInt32LE(12) & 2) : !!(flags & (0x02 | 0x20));
+        if (down && !held.has(control)) {
+            const vk = keyboard ? control : (control === LEFT ? 1 : 4);
+            if (getKeyState(vk) & 0x8000) throw new Error('Input already held: ' + control);
+            track(control, true);
+            held.add(control);
+        }
+        const sent = inject(count, input, size);
+        if (sent === count && !down && held.delete(control)) track(control, false);
+        return sent;
+    }
     const GetSystemMetrics = user32.func('int32 GetSystemMetrics(int32)');
     const SetCursorPos = user32.func('int32 SetCursorPos(int32, int32)');
     const SetForegroundWindow = user32.func('int32 SetForegroundWindow(void*)');
@@ -48,6 +68,7 @@ module.exports = function createNativeRuntime(koffi) {
                 cls = classBuf.toString('utf8', 0, Math.max(0, n));
             } catch (_) {}
             if (cls.indexOf('AE_CApplication') !== 0) return 1;
+            if (hostSeries && cls !== 'AE_CApplication_' + hostSeries) return 1;
             try {
                 const n = GetWindowTextA(hwnd, textBuf, 511);
                 text = textBuf.toString('utf8', 0, Math.max(0, n));

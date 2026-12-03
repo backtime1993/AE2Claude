@@ -2,6 +2,8 @@
 const fs = require('fs');
 const path = require('path');
 const childProcess = require('child_process');
+const { checkBudget, WORKER_TIMEOUT_MS } = require('./input-budget.cjs');
+const { readWorker } = require('./input-guard.cjs');
 const methods = [
     'sendInputClick', 'sendInputDrag', 'sendKeySequence', 'focusAEWindow',
     'enumerateAEWindows', 'enumerateAETopWindows', 'dismissAEScriptDialogs', 'getAEWindowRect'
@@ -9,8 +11,9 @@ const methods = [
 
 module.exports = function createRuntime(extensionRoot, options) {
     const napi = options && options.napi != null ? options.napi : Number(process.versions.napi || 0);
+    const hostSeries = options && options.hostSeries;
     if (napi >= 8) {
-        const native = require('./input-native.cjs')(require(path.join(extensionRoot, 'node_modules', 'koffi')));
+        const native = require('./input-native.cjs')(require(path.join(extensionRoot, 'node_modules', 'koffi')), null, hostSeries);
         native.backend = 'in-process';
         return native;
     }
@@ -24,18 +27,16 @@ module.exports = function createRuntime(extensionRoot, options) {
         throw new Error('input-runtime.json nodeExecutable must name an existing absolute executable.');
     }
     function call(method, args) {
-        const result = childProcess.spawnSync(executable, [path.join(__dirname, 'input-worker.cjs')], {
-            input: JSON.stringify({ method, args }), encoding: 'utf8', windowsHide: true,
-            timeout: 30000, maxBuffer: 2 * 1024 * 1024,
+        const guarded = checkBudget(method, args);
+        const entry = guarded ? 'input-guard.cjs' : 'input-worker.cjs';
+        const deadline = Date.now() + WORKER_TIMEOUT_MS;
+        const result = childProcess.spawnSync(executable, [path.join(__dirname, entry)], {
+            input: JSON.stringify({ method, args, hostSeries, deadline }), encoding: 'utf8', windowsHide: true,
+            // The supervisor bounds the child itself and must survive its timeout.
+            timeout: WORKER_TIMEOUT_MS, maxBuffer: 2 * 1024 * 1024,
             env: Object.assign({}, process.env, { NODE_OPTIONS: '', NODE_PATH: '' })
         });
-        if (result.error) throw result.error;
-        if (result.status !== 0) throw new Error('Input worker failed: ' + (result.stderr || 'exit ' + result.status).trim());
-        let response;
-        try { response = JSON.parse(result.stdout); }
-        catch (_) { throw new Error('Input worker returned invalid JSON'); }
-        if (!response.ok) throw new Error(response.error || 'Input worker operation failed');
-        return response.result;
+        return readWorker(result);
     }
     const probe = call('probe', []);
     if (!probe || probe.napi < 8 || probe.nodeMajor < 18) throw new Error('Input worker requires Node 18+ and N-API 8+.');
