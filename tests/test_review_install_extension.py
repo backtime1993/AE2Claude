@@ -80,7 +80,7 @@ class PinClickerHandlerReviewTests(unittest.TestCase):
         result = subprocess.run(['node', str(ROOT / 'tests/pinclicker_review_test.js'), str(ROOT)],
                                 capture_output=True, encoding='utf-8', timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(json.loads(result.stdout), {'passed': 7, 'failed': 0})
+        self.assertEqual(json.loads(result.stdout), {'passed': 8, 'failed': 0})
 
 
 @unittest.skipUnless(os.name == 'nt' and shutil.which('pwsh'), 'requires Windows PowerShell 7')

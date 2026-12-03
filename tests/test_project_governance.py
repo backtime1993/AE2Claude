@@ -62,7 +62,8 @@ class ProjectGovernanceTests(unittest.TestCase):
         self.assertIn("class JSXExecutionError", bridge)
         self.assertIn("/arm-script-dialog-watchdog", bridge)
         self.assertIn("POST /dismiss-script-dialog", pin)
-        self.assertIn("cls !== '#32770'", pin)
+        native = (ROOT / "extensions" / "pin-clicker" / "client" / "input-native.cjs").read_text(encoding="utf-8")
+        self.assertIn("cls !== '#32770'", native)
         self.assertIn("setInterval(function ()", pin)
 
     def test_main_thread_wait_supports_bounded_heavy_operations(self) -> None:

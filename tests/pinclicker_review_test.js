@@ -11,9 +11,9 @@ const source = fs.readFileSync(path.join(root, 'extensions/pin-clicker/client/ma
 const marker = '    // --- boot ----------------------------------------------------------------';
 assert.ok(source.includes(marker));
 const instrumented = source.replace(marker,
-    '    globalThis.review = {handleEnsureViewer, evalJSXJson}; return;\n' + marker);
+    '    globalThis.review = {handleEnsureViewer, evalJSXJson, initMouse, handleHealth}; return;\n' + marker);
 
-function fixture() {
+function fixture(inputRuntime) {
     const state = { dispatches: 0, script: null, raw: undefined, opened: [], selected: [] };
     const app = { project: { activeItem: null, numItems: 0 },
         activeViewer: {setActive() {}}, toolName: 'Selection' };
@@ -43,8 +43,9 @@ function fixture() {
         }; },
         SystemPath: {EXTENSION: 'extension'},
         document: {getElementById() { return null; }},
-        cep_node: {require(name) { return name === 'fs' ? fakeFs : require(name); }},
-        window: {}, process: {pid: 1}, console: {log() {}, warn() {}}
+        cep_node: {require(name) { if (name.endsWith('input-runtime.cjs') && inputRuntime) return () => inputRuntime;
+            return name === 'fs' ? fakeFs : require(name); }},
+        window: {}, process: {pid: 1, versions: {napi: '7'}}, console: {log() {}, warn() {}}
     });
     vm.runInContext(instrumented, context);
     return {review: context.review, state, special};
@@ -98,6 +99,28 @@ function fixture() {
         const {review} = fixture();
         assert.equal((await review.evalJSXJson('return {value:2};')).value, 2);
         assert.equal(await review.evalJSXJson('return "plain text";'), 'plain text');
+    });
+    await test('health keeps the JSX result when a previously working input worker fails', async () => {
+        let available = true;
+        const {review, state} = fixture({
+            backend: 'external-node', sendInputClick() {}, sendKeySequence() {}, focusAEWindow() {},
+            getAEWindowRect() {
+                if (!available) throw new Error('spawnSync node.exe ENOENT');
+                return {width: 1920};
+            }
+        });
+        review.initMouse();
+        state.raw = JSON.stringify({version: '24.5x52'});
+        assert.equal((await review.handleHealth()).mouse_ready, true);
+        available = false;
+        const health = await review.handleHealth();
+        assert.equal(health.ae.version, '24.5x52');
+        assert.equal(health.input_backend, 'external-node');
+        assert.equal(health.window.error, 'window_runtime_unavailable');
+        assert.match(health.mouse_error, /ENOENT/);
+        for (const key of ['mouse_ready', 'keyboard_ready', 'focus_ready']) assert.equal(health[key], false);
+        available = true;
+        assert.equal((await review.handleHealth()).keyboard_ready, true);
     });
     if (failures.length) {
         console.error(failures.join('\n\n'));
