@@ -18,7 +18,12 @@ async function run() {
     const external = createRuntime(temporary, { napi: 7 });
     assert.equal(native.backend, 'in-process');
     assert.equal(external.backend, 'external-node');
-    assert.deepEqual(external.getAEWindowRect(), native.getAEWindowRect());
+    const user32 = require(path.join(root, 'node_modules/koffi')).load('user32.dll');
+    const setDpi = user32.func('intptr_t SetThreadDpiAwarenessContext(intptr_t)');
+    const previous = setDpi(-4) || setDpi(-3);
+    assert.ok(previous);
+    try { assert.deepEqual(external.getAEWindowRect(), native.getAEWindowRect()); }
+    finally { setDpi(previous); }
     assert.deepEqual(external.sendKeySequence([], {}), { ok: true, keys: 0 });
     const cp = require('child_process');
     const spawn = cp.spawnSync;
@@ -43,6 +48,13 @@ async function run() {
         assert.match(JSON.parse(rejected.stdout).error, /time budget/);
         assert.equal(fs.existsSync(trace), false);
     }
+    const noDpiTrace = path.join(temporary, 'no-dpi');
+    const noDpi = spawnSync(process.execPath, [fixture], {
+        input: JSON.stringify({method: 'sendInputClick', args: [1, 1, {}]}), encoding: 'utf8',
+        env: {...process.env, PIN_TEST_TRACE: noDpiTrace, PIN_TEST_DPI_FAILURE: '1'}
+    });
+    assert.match(JSON.parse(noDpi.stdout).error, /per-monitor DPI awareness/);
+    assert.equal(fs.existsSync(noDpiTrace), false);
     for (const fault of ['exit', 'timeout']) {
         for (const [method, args, control, releases] of [
             ['sendInputClick', [1, 1, {}], 256, [256]],
