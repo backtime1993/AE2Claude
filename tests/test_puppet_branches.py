@@ -27,14 +27,13 @@ def test_rooted_fork_and_signed_clearance(gap):
     assert np.linalg.norm(np.array(fork_node["comp_position"])-[80,62])<2
     for pin in plan["pins"][1:]:assert pin["parent"]<pin["index"]
     if gap:
-        assert len(plan["pins"])==8
-        near,far=plan["gap_pin_pairs"][0]
-        n1,n2=plan["pins"][near],plan["pins"][far]
-        assert [n1["role"],n2["role"]]==["gap_near","gap_far"] and n2["parent"]==near
-        assert 38 < n1["comp_position"][0] < 42 and 50 < n2["comp_position"][0] < 54
-        for n in (n1,n2):
-            x,y=np.floor(n["comp_position"]).astype(int)
-            assert a[y,x]>127 and np.linalg.norm(np.subtract(n["cut_edge"],n["comp_position"]))<2.5
+        assert len(plan["pins"])==7 and not plan["gap_pin_pairs"]
+        (index,)=plan["gap_pin_indices"]
+        pin=plan["pins"][index]
+        assert pin["role"]=="gap" and 42 < pin["comp_position"][0] < 50
+        assert pin["parent"] is not None and any(p["parent"]==index for p in plan["pins"])
+        x,y=np.floor(pin["comp_position"]).astype(int)
+        assert a[y,x]==0 and points_in_poly(np.array([pin["comp_position"]]), np.array(plan["protection_polygon"]))[0]
         polygon=np.asarray(plan["protection_polygon"])
         assert points_in_poly(np.array([[46,62],[144,62],[162,19],[161,105]]),polygon).tolist()==[True,False,True,True]
         ys,xs=np.nonzero(a)
@@ -53,3 +52,17 @@ def test_ambiguous_parts_and_internal_attachment():
     assert hinted["pins"][0]["role"]=="root"
     assert np.linalg.norm(np.array(hinted["pins"][0]["comp_position"])-[50,12])<2
     assert len([p for p in hinted["pins"] if p["role"]=="tip"])==2
+
+
+@pytest.mark.parametrize("root", [[12, 12], [108, 12]])
+def test_two_protected_gaps_get_one_joint_each(root):
+    a=np.zeros((26,122),np.uint8)
+    a[10:15,10:111]=255
+    a[:,36:43]=0
+    a[:,71:79]=0
+    tree=plan_branches(a,pin_count=2,root_hint=root)
+    joints=[p for p in tree["pins"] if p["role"]=="gap"]
+    assert len(tree["pins"])==4 and len(joints)==2
+    assert {p["index"] for p in joints}==set(tree["gap_pin_indices"])
+    assert joints[1]["parent"]==joints[0]["index"]
+    assert all(a[int(p["comp_position"][1]),int(p["comp_position"][0])]==0 for p in joints)
