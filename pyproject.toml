@@ -26,6 +26,11 @@ ae2claude-mcp = "ae2claude_mcp.server:main"
 [tool.setuptools]
 py-modules = ["ae_bridge", "ae_native_protocol", "ae_window_placement", "pin_cmd"]
 
+[dependency-groups]
+test = [
+    "pytest>=9,<10",
+]
+
 [tool.setuptools.packages.find]
 include = ["ae2claude_mcp*"]
 

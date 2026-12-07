@@ -74,7 +74,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force artifacts/tests | Out-Null
           @{ testedCommit = (git rev-parse HEAD); headCommit = '${{ github.event.pull_request.head.sha }}'; runner = '${{ runner.os }}'; liveAE = $false } | ConvertTo-Json | Set-Content artifacts/tests/context.json -Encoding utf8
-          uv run python -m unittest discover -s tests -v 2>&1 | Tee-Object artifacts/tests/python.txt
+          uv run --locked --group test python -m pytest tests -ra 2>&1 | Tee-Object artifacts/tests/python.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
