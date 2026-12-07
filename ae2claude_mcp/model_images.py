@@ -32,17 +32,21 @@ def prepare_image(path: str, crop: list[int] | None = None) -> dict[str, Any]:
         has_alpha = "A" in oriented.getbands() or "transparency" in oriented.info
         image = oriented.crop(box).convert("RGBA" if has_alpha else "RGB")
     image.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
-    # Keep a readable quality floor; reduce dimensions only when the budget demands it.
+    # Try the faster encoder once. If it overshoots, keep the existing
+    # compression ladder at the same resolution before shrinking the image.
+    compact_settings = ((88, 4), (82, 4), (78, 4))
+    settings = ((90, 2), *compact_settings)
     while True:
-        for quality in (88, 82, 78):
+        for quality, method in settings:
             buffer = io.BytesIO()
-            image.save(buffer, format="WEBP", quality=quality, method=4, exact=True)
+            image.save(buffer, format="WEBP", quality=quality, method=method, exact=True)
             data = buffer.getvalue()
             if len(data) <= MAX_BYTES:
                 break
         else:
             if max(image.size) <= 640:
                 raise ValueError("Image exceeds preview budget; request a smaller source crop")
+            settings = compact_settings
             side = max(640, int(max(image.size) * .8))
             image.thumbnail((side, side), Image.Resampling.LANCZOS)
             continue
@@ -53,7 +57,7 @@ def prepare_image(path: str, crop: list[int] | None = None) -> dict[str, Any]:
     return {
         "path": str(output), "mimeType": "image/webp", "sizeBytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(), "width": image.width,
-        "height": image.height, "quality": quality, "hasAlpha": has_alpha,
+        "height": image.height, "quality": quality, "method": method, "hasAlpha": has_alpha,
         "sourcePath": str(source), "sourceWidth": width, "sourceHeight": height,
         "crop": list(box), "sourcePixelsPerPreviewPixel": [
             (box[2] - box[0]) / image.width, (box[3] - box[1]) / image.height],
