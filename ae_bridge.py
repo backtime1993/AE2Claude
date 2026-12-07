@@ -35,6 +35,17 @@ from typing import Optional, List, Dict, Any, Tuple, Union
 
 __version__ = "4.5.0"
 
+@lru_cache(maxsize=1)
+def _puppet_extension_path():
+    from importlib.util import find_spec
+
+    try:
+        spec = find_spec("ae2claude_mcp._puppet_sections")
+    except (ImportError, ValueError):
+        return None
+    return spec.origin if spec else None
+
+
 def installed_bridge_port(script_path):
     installation = Path(script_path).resolve().parent.parent.parent.name.casefold()
     return 18925 if installation == "adobe after effects 2025" else 18889
@@ -3028,10 +3039,12 @@ return lines.join("\n");
             '  var posProp=pin.property("ADBE FreePin3 PosPin Position");'
             '  if(!posProp)continue;'
             '  var sourcePos=posProp.value;'
+            '  var vertex=null;try{vertex=pin.property("ADBE FreePin3 PosPin Vtx Index").value;}catch(e){}'
             '  var compPos=layer.sourcePointToComp(sourcePos);'
             '  out.push({'
             '    index:i,'
             '    name:pin.name,'
+            '    vertex_index:vertex,'
             '    source_position:[sourcePos[0],sourcePos[1]],'
             '    comp_position:[compPos[0],compPos[1]],'
             '    rotation:pin.property("ADBE FreePin3 PosPin Rotation").value,'
@@ -3043,6 +3056,7 @@ return lines.join("\n");
             '  layer_name:layer.name,'
             '  effect_index:info.fxIndex,'
             f'  mesh_index:{max(1, int(mesh_index))},'
+            '  comp_id:comp.id,layer_id:layer.id,time:comp.time,'
             '  pin_count:out.length,'
             '  pins:out'
             '});'
@@ -3842,6 +3856,68 @@ return lines.join("\n");
         add_result["target_layer_name"] = index_to_name.get(target_index) or target_name
         return add_result
 
+    def prepare_puppet_pin_placement(self, layer: Union[str, int],
+                                     points: Optional[List[List[float]]] = None,
+                                     pin_count: int = 3, alpha_threshold: int = 8,
+                                     edge_inset: float = 0, band_expand: float = 1.0,
+                                     root_mode: str = "wide_to_narrow") -> Dict[str, Any]:
+        """Arm the Position Pin tool on a 2D layer at the current frame for CUA.
+        Supply comp-space anchors or let the rendered alpha silhouette suggest them.
+        Returns a placement plan. Confirm real additions with list_puppet_pins.
+        """
+        import math
+
+        if root_mode not in {"wide_to_narrow", "narrow_to_wide", "forward", "reverse"}:
+            raise ValueError("invalid root_mode")
+        if points is not None:
+            if not points or any(not isinstance(p, (list, tuple)) or len(p) != 2
+                                 or any(isinstance(x, bool) or not isinstance(x, (int, float))
+                                        or not math.isfinite(x) for x in p) for p in points):
+                raise ValueError("points must be a non-empty list of finite comp coordinates")
+
+        ctx = json.loads(self.run_jsx(
+            '(function(){var c=app.project.activeItem;'
+            'if(!(c instanceof CompItem))return JSON.stringify({error:"no_active_comp"});'
+            f'var ref={json.dumps(layer)};'
+            'if(typeof ref=="number"&&(ref<1||ref>c.numLayers))return JSON.stringify({error:"no_layer"});'
+            'var l=c.layer(ref);if(!l)return JSON.stringify({error:"no_layer"});'
+            'if(typeof l.compPointToSource!="function"||l.threeDLayer||!l.hasVideo||l.locked||!l.activeAtTime(c.time))'
+            'return JSON.stringify({error:"requires_active_unlocked_2d_layer"});'
+            'return JSON.stringify({comp_id:c.id,layer_id:l.id,layer_index:l.index,layer_name:l.name,'
+            'time:c.time,width:c.width,height:c.height,pixel_aspect:c.pixelAspect});})()'
+        ))
+        if ctx.get("error"):
+            return ctx
+        if points is None:
+            outline = self._detect_puppet_pin_targets(
+                ctx["layer_index"], pin_count, ctx["time"], alpha_threshold,
+                edge_inset, band_expand, root_mode,
+            )
+            if outline.get("error"):
+                return outline
+            points = [p["comp_position"] for p in outline["points"]]
+        if len({tuple(p) for p in points}) != len(points):
+            return {"error": "overlapping_targets", "comp_points": points}
+        if any(not (0 <= x < ctx["width"] and 0 <= y < ctx["height"]) for x, y in points):
+            return {"error": "point_outside_comp"}
+        prepared = json.loads(self.run_jsx(
+            '(function(){var c=app.project.activeItem;'
+            f'if(!c||c.id!={ctx["comp_id"]}||Math.abs(c.time-{ctx["time"]})>c.frameDuration*1e-6||c.numLayers<{ctx["layer_index"]})'
+            'return JSON.stringify({error:"target_changed"});'
+            f'var l=c.layer({ctx["layer_index"]});if(l.id!={ctx["layer_id"]})'
+            'return JSON.stringify({error:"target_changed"});'
+            f'var p={json.dumps(points, allow_nan=False)},src=[];'
+            'for(var j=0;j<p.length;j++)src.push(l.compPointToSource(p[j]));'
+            'var viewer=c.openInViewer();viewer.setActive();'
+            'var selected=c.selectedLayers;for(var i=0;i<selected.length;i++)selected[i].selected=false;'
+            'l.selected=true;app.project.toolType=ToolType.Tool_Pin;'
+            'return JSON.stringify({source_points:src,zoom:viewer.views[viewer.activeViewIndex].options.zoom});})()'
+        ))
+        if prepared.get("error"):
+            return prepared
+        return {**ctx, **prepared, "comp_points": points, "status": "ready_for_viewer_clicks"}
+
+
     def auto_place_puppet_pins(self, layer: Union[str, int],
                                pin_count: int = 3,
                                time: float = -1,
@@ -4251,7 +4327,7 @@ return lines.join("\n");
             'var states=[];'
             'for(var i=1;i<=comp.numLayers;i++){'
             '  var l=comp.layer(i);'
-            '  states.push({enabled:!!l.enabled,solo:!!l.solo});'
+            '  states.push({id:l.id,enabled:!!l.enabled,solo:!!l.solo});'
             '  if(i===target){'
             '    l.enabled=true;'
             '    l.solo=true;'
@@ -4259,7 +4335,7 @@ return lines.join("\n");
             '    l.solo=false;'
             '  }'
             '}'
-            'return JSON.stringify({states:states});'
+            'return JSON.stringify({comp_id:comp.id,states:states});'
             '})()'
         )
         setup = json.loads(self.run_jsx(setup_jsx, timeout=30000))
@@ -4338,8 +4414,29 @@ return lines.join("\n");
             '    targets=[start + step*i for i in range(pin_count)]\n'
             'total_span=max(1.0, u_max-u_min)\n'
             'band=max(2.0, (total_span/max(6.0, pin_count*4.0))*band_expand)\n'
+            'import importlib.util, sys\n'
+            f'_native_path={_puppet_extension_path()!r}\n'
+            '_solver=None\n'
+            'if _native_path:\n'
+            '    try:\n'
+            '        _mod=sys.modules.get("_puppet_sections")\n'
+            '        if _mod is None or _mod.__file__ != _native_path:\n'
+            '            _spec=importlib.util.spec_from_file_location("_puppet_sections",_native_path)\n'
+            '            _mod=importlib.util.module_from_spec(_spec)\n'
+            '            _spec.loader.exec_module(_mod)\n'
+            '            sys.modules["_puppet_sections"]=_mod\n'
+            '        _solver=_mod.sections\n'
+            '    except (ImportError,OSError,AttributeError):\n'
+            '        pass\n'
+            'indices=_solver(proj_u,proj_v,targets,band) if _solver else None\n'
             'points=[]\n'
-            'for target in targets:\n'
+            'for row,target in enumerate(targets):\n'
+            '    if indices is not None:\n'
+            '        c,l,r=indices[row]\n'
+            '        points.append(dict(comp_position=[int(xs[c]),int(ys[c])],\n'
+            '            left_edge=[int(xs[l]),int(ys[l])],right_edge=[int(xs[r]),int(ys[r])],\n'
+            '            width=round(float(proj_v[r])-float(proj_v[l]),2),axis_u=round(float(target),3)))\n'
+            '        continue\n'
             '    band_mask=abs(proj_u-target) <= band\n'
             '    if int(band_mask.sum()) == 0:\n'
             '        nearest=int(abs(proj_u-target).argmin())\n'
@@ -4406,21 +4503,19 @@ return lines.join("\n");
         finally:
             restore_jsx = (
                 '(function(){'
-                'var comp=app.project.activeItem;'
+                f'var comp=app.project.itemByID({int(setup.get("comp_id", 0))});'
                 'if(!comp||!(comp instanceof CompItem))return"no_comp";'
                 f'var states={json.dumps(setup.get("states", []))};'
-                'for(var i=1;i<=comp.numLayers&&i<=states.length;i++){'
-                '  var state=states[i-1];'
-                '  try{comp.layer(i).enabled=!!state.enabled;}catch(e){}'
-                '  try{comp.layer(i).solo=!!state.solo;}catch(e){}'
+                'var saved={};for(var i=0;i<states.length;i++)saved[states[i].id]=states[i];'
+                'for(var j=1;j<=comp.numLayers;j++){'
+                '  var l=comp.layer(j),state=saved[l.id];if(!state)continue;'
+                '  if(l.solo!==state.solo)l.solo=state.solo;'
+                '  if(l.enabled!==state.enabled)l.enabled=state.enabled;'
                 '}'
                 'return"ok";'
                 '})()'
             )
-            try:
-                self.run_jsx(restore_jsx, timeout=30000)
-            except Exception:
-                pass
+            self.run_jsx(restore_jsx, timeout=30000)
 
         return outline
 

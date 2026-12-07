@@ -52,7 +52,7 @@ def _category(name: str) -> str:
         (("validate_expressions",), "validation"),
         (("render_", "start_render", "add_to_render"), "render"),
         (("add_effect", "set_effect", "enumerate_effect"), "effects"),
-        (("add_puppet", "set_puppet", "list_puppet", "auto_place_puppet"), "puppet"),
+        (("prepare_puppet", "add_puppet", "set_puppet", "list_puppet", "auto_place_puppet"), "puppet"),
         (("add_text", "set_text", "animate_text"), "text"),
         (("add_shape",), "shape"),
         (("add_mask", "set_mask", "remove_mask", "animate_mask"), "mask"),

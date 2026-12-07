@@ -42,5 +42,13 @@ args = ["--locked"]
 debug = false
 optional = true
 
+[[tool.setuptools-rust.ext-modules]]
+target = "ae2claude_mcp._puppet_sections"
+path = "native/puppet-sections/Cargo.toml"
+binding = "PyO3"
+args = ["--locked"]
+debug = false
+optional = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
