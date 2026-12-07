@@ -14,6 +14,8 @@ dependencies = [
     "mcp>=1.27,<2",
     "pillow>=11,<13",
     "numpy>=2,<3",
+    "scipy>=1.14,<2",
+    "scikit-image>=0.25,<1",
     "PyYAML>=6,<7",
 ]
 

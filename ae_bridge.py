@@ -3856,11 +3856,102 @@ return lines.join("\n");
         add_result["target_layer_name"] = index_to_name.get(target_index) or target_name
         return add_result
 
+    def _branch_alpha(self, ctx):
+        import base64
+        import zlib
+        import numpy as np
+
+        code = (
+            'import base64, hashlib, json, zlib\n'
+            f'px=app.project.activeItem.renderFramePixels({ctx["time"]!r})\n'
+            'a=px[:,:,3]\n'
+            'ys=a.any(axis=1).nonzero()[0]; xs=a.any(axis=0).nonzero()[0]\n'
+            'x,y=(int(xs[0]),int(ys[0])) if xs.size else (0,0)\n'
+            'a=a[y:int(ys[-1])+1,x:int(xs[-1])+1] if xs.size else a[:0,:0]\n'
+            '_result=json.dumps(dict(origin=[x,y],shape=list(a.shape),'
+            'digest=hashlib.sha256(px.tobytes()).hexdigest(),'
+            'data=base64.b64encode(zlib.compress(a.tobytes(),1)).decode("ascii")))\n'
+        )
+        data = self._isolated_puppet_render(ctx["layer_index"], code, ctx)
+        if data.get("error"):
+            raise RuntimeError(data["error"])
+        alpha = np.frombuffer(zlib.decompress(base64.b64decode(data["data"])), dtype=np.uint8)
+        return alpha.reshape(data["shape"]), data["origin"], data["digest"]
+
+    def _make_puppet_carrier(self, ctx):
+        """Keep the original vector editable and give Puppet just the mask outline."""
+        result = json.loads(self.run_jsx(
+            '(function(){var c=app.project.activeItem,l=app.project.layerByID('+str(ctx["layer_id"])+');'
+            f'if(!l||!c||c.id!={ctx["comp_id"]}||l.containingComp.id!=c.id||Math.abs(c.time-{ctx["time"]})>c.frameDuration*1e-6)'
+            'return JSON.stringify({error:"target_changed"});'
+            'if(l.parent||l.isTrackMatte||l.hasTrackMatte||l.adjustmentLayer||l.blendingMode!=BlendingMode.NORMAL)'
+            'return JSON.stringify({error:"prepare_isolated_working_precomp"});'
+            'if(l.property("ADBE Effect Parade").property("ADBE FreePin3"))return JSON.stringify({error:"existing_mesh_on_vector"});'
+            'var tr=l.property("ADBE Transform Group");for(var i=1;i<=tr.numProperties;i++)'
+            'if(tr.property(i).isTimeVarying)return JSON.stringify({error:"prepare_isolated_working_precomp"});'
+            'var copy=null,inner=null,carrier=null,wasSolo=l.solo;app.beginUndoGroup("Prepare puppet mask carrier");'
+            'try{copy=l.duplicate();copy.name=l.name+" - Puppet artwork";var ix=copy.index;'
+            'inner=c.layers.precompose([ix],copy.name,true);carrier=c.layer(ix);carrier.name=l.name+" [Puppet "+l.id+"]";'
+            'carrier.solo=wasSolo;l.solo=false;l.enabled=false;'
+            'return JSON.stringify({source_layer_id:l.id,source_solo:wasSolo,art_comp_id:inner.id,'
+            'layer_id:carrier.id,layer_index:carrier.index,layer_name:carrier.name});'
+            '}catch(e){l.enabled=true;l.solo=wasSolo;if(carrier)carrier.remove();'
+            'if(inner)inner.remove();else if(copy)copy.remove();throw e;}finally{app.endUndoGroup();}})()'
+        ))
+        return result
+
+    def _discard_puppet_carrier(self, carrier):
+        self.run_jsx(
+            '(function(){var art=app.project.itemByID('+str(carrier["art_comp_id"])+'),'
+            'l=app.project.layerByID('+str(carrier["layer_id"])+'),'
+            'original=app.project.layerByID('+str(carrier["source_layer_id"])+');'
+            'if(!l||!art||!original||!l.source||l.source.id!=art.id||original.containingComp.id!=l.containingComp.id)'
+            'throw Error("carrier_changed");original.enabled=true;original.solo='+json.dumps(carrier["source_solo"])+';'
+            'l.remove();if(!art.usedIn.length)art.remove();return "ok";})()'
+        )
+
+
+    def _protect_puppet_islands(self, ctx, polygon, digest):
+        """Create one enclosing mask before the first mesh. Verify isolated RGBA."""
+        name = "AE2Claude - Puppet Envelope"
+        guard = (f'var c=app.project.itemByID({ctx["comp_id"]});var l=app.project.layerByID({ctx["layer_id"]});'
+                 'if(!c||!l||l.containingComp.id!=c.id)throw Error("target_changed");'
+                 'var masks=l.property("ADBE Mask Parade");')
+        result = json.loads(self.run_jsx(
+            '(function(){'+guard+
+            f'if(app.project.activeItem!==c||Math.abs(c.time-{ctx["time"]})>c.frameDuration*1e-6)'
+            'throw Error("target_changed");'
+            f'var name={json.dumps(name)}, pts={json.dumps(polygon)},vs=[],zero=[];'
+            'for(var i=0;i<pts.length;i++){vs.push(l.compPointToSource(pts[i]));zero.push([0,0]);}'
+            'var old=masks.property(name);if(old){var shape=old.property("ADBE Mask Shape").value;'
+            'var same=shape.closed&&shape.vertices.length==vs.length&&!old.locked&&!old.inverted;'
+            'for(var k=0;same&&k<vs.length;k++)same=Math.abs(vs[k][0]-shape.vertices[k][0])<.01&&Math.abs(vs[k][1]-shape.vertices[k][1])<.01;'
+            'return JSON.stringify(same?{created:false,index:old.propertyIndex}:{error:"existing_envelope_differs"});}'
+            'if(l.property("ADBE Effect Parade").property("ADBE FreePin3"))return JSON.stringify({error:"protect_before_creating_mesh"});'
+            'var count=masks.numProperties,m=masks.addProperty("ADBE Mask Atom");'
+            'try{m.name=name;var sh=new Shape();sh.vertices=vs;sh.inTangents=zero;sh.outTangents=zero;sh.closed=true;'
+            'm.property("ADBE Mask Shape").setValue(sh);m.maskMode=count?MaskMode.INTERSECT:MaskMode.ADD;'
+            'm.locked=false;return JSON.stringify({created:true,index:m.propertyIndex});}'
+            'catch(e){m.locked=false;m.remove();throw e;}})()'
+        ))
+        if result.get("created"):
+            try:
+                if self._branch_alpha(ctx)[2] != digest:
+                    raise RuntimeError("protection_mask_changes_art_at_current_frame")
+            except Exception:
+                self.run_jsx('(function(){'+guard+f'var m=masks.property({result["index"]});'
+                             f'if(m&&m.name=={json.dumps(name)}){{m.locked=false;m.remove();}}return "ok";}})()')
+                raise
+        return result
+
+
     def prepare_puppet_pin_placement(self, layer: Union[str, int],
                                      points: Optional[List[List[float]]] = None,
                                      pin_count: int = 3, alpha_threshold: int = 8,
                                      edge_inset: float = 0, band_expand: float = 1.0,
-                                     root_mode: str = "wide_to_narrow") -> Dict[str, Any]:
+                                     root_mode: str = "wide_to_narrow", sampling: str = "auto",
+                                     root_hint: Optional[List[float]] = None, max_gap: Optional[float] = None,
+                                     preview_only: bool = False) -> Dict[str, Any]:
         """Arm the Position Pin tool on a 2D layer at the current frame for CUA.
         Supply comp-space anchors or let the rendered alpha silhouette suggest them.
         Returns a placement plan. Confirm real additions with list_puppet_pins.
@@ -3869,6 +3960,10 @@ return lines.join("\n");
 
         if root_mode not in {"wide_to_narrow", "narrow_to_wide", "forward", "reverse"}:
             raise ValueError("invalid root_mode")
+        if sampling not in {"auto", "adaptive", "sections"}:
+            raise ValueError("sampling must be auto, adaptive or sections")
+        if max_gap is not None and (not math.isfinite(max_gap) or max_gap < 0):
+            raise ValueError("max_gap must be nonnegative and finite")
         if points is not None:
             if not points or any(not isinstance(p, (list, tuple)) or len(p) != 2
                                  or any(isinstance(x, bool) or not isinstance(x, (int, float))
@@ -3884,11 +3979,45 @@ return lines.join("\n");
             'if(typeof l.compPointToSource!="function"||l.threeDLayer||!l.hasVideo||l.locked||!l.activeAtTime(c.time))'
             'return JSON.stringify({error:"requires_active_unlocked_2d_layer"});'
             'return JSON.stringify({comp_id:c.id,layer_id:l.id,layer_index:l.index,layer_name:l.name,'
-            'time:c.time,width:c.width,height:c.height,pixel_aspect:c.pixelAspect});})()'
+            'layer_kind:l.matchName,time:c.time,width:c.width,height:c.height,pixel_aspect:c.pixelAspect});})()'
         ))
         if ctx.get("error"):
             return ctx
-        if points is None:
+        details = {}
+        adaptive = sampling == "adaptive" or (sampling == "auto" and root_mode == "wide_to_narrow"
+                                               and edge_inset == 0 and band_expand == 1.0)
+        if points is None and adaptive:
+            from ae2claude_mcp.puppet_branches import plan_branches
+
+            alpha, origin, digest = self._branch_alpha(ctx)
+            tree = plan_branches(alpha, origin, pin_count, root_hint, max_gap, alpha_threshold)
+            if tree.get("error"):
+                return {**ctx, **tree}
+            points = [node["comp_position"] for node in tree["pins"]]
+            details["tree"] = tree
+            if preview_only:
+                return {**ctx, **details, "comp_points": points, "status": "plan_only"}
+            if tree["protection_polygon"]:
+                carrier = None
+                if ctx["layer_kind"] in {"ADBE Vector Layer", "ADBE Text Layer"}:
+                    carrier = self._make_puppet_carrier(ctx)
+                    if carrier.get("error"):
+                        return {**ctx, **carrier}
+                    ctx = {**ctx, **carrier, "layer_kind": "ADBE AV Layer"}
+                try:
+                    if carrier and self._branch_alpha(ctx)[2] != digest:
+                        raise RuntimeError("working_precomp_changes_current_frame")
+                    mask = self._protect_puppet_islands(ctx, tree["protection_polygon"], digest)
+                    if mask.get("error"):
+                        if carrier:
+                            self._discard_puppet_carrier(carrier)
+                        return mask
+                    details["protection_mask"] = mask
+                except Exception:
+                    if carrier:
+                        self._discard_puppet_carrier(carrier)
+                    raise
+        elif points is None:
             outline = self._detect_puppet_pin_targets(
                 ctx["layer_index"], pin_count, ctx["time"], alpha_threshold,
                 edge_inset, band_expand, root_mode,
@@ -3900,6 +4029,8 @@ return lines.join("\n");
             return {"error": "overlapping_targets", "comp_points": points}
         if any(not (0 <= x < ctx["width"] and 0 <= y < ctx["height"]) for x, y in points):
             return {"error": "point_outside_comp"}
+        if preview_only:
+            return {**ctx, **details, "comp_points": points, "status": "plan_only"}
         prepared = json.loads(self.run_jsx(
             '(function(){var c=app.project.activeItem;'
             f'if(!c||c.id!={ctx["comp_id"]}||Math.abs(c.time-{ctx["time"]})>c.frameDuration*1e-6||c.numLayers<{ctx["layer_index"]})'
@@ -3915,7 +4046,7 @@ return lines.join("\n");
         ))
         if prepared.get("error"):
             return prepared
-        return {**ctx, **prepared, "comp_points": points, "status": "ready_for_viewer_clicks"}
+        return {**ctx, **prepared, **details, "comp_points": points, "status": "ready_for_viewer_clicks"}
 
 
     def auto_place_puppet_pins(self, layer: Union[str, int],
@@ -4318,30 +4449,6 @@ return lines.join("\n");
                                    band_expand: float,
                                    root_mode: str) -> Dict[str, Any]:
         """Detect cross-section centers from the rendered alpha silhouette."""
-        setup_jsx = (
-            '(function(){'
-            'var comp=app.project.activeItem;'
-            'if(!comp||!(comp instanceof CompItem))return JSON.stringify({error:"no_comp"});'
-            f'var target={int(layer_index)};'
-            'if(target<1||target>comp.numLayers)return JSON.stringify({error:"no_layer"});'
-            'var states=[];'
-            'for(var i=1;i<=comp.numLayers;i++){'
-            '  var l=comp.layer(i);'
-            '  states.push({id:l.id,enabled:!!l.enabled,solo:!!l.solo});'
-            '  if(i===target){'
-            '    l.enabled=true;'
-            '    l.solo=true;'
-            '  }else if(l.solo){'
-            '    l.solo=false;'
-            '  }'
-            '}'
-            'return JSON.stringify({comp_id:comp.id,states:states});'
-            '})()'
-        )
-        setup = json.loads(self.run_jsx(setup_jsx, timeout=30000))
-        if setup.get("error"):
-            return {"error": f"ERR:{setup['error']}"}
-
         py_code = (
             'import json\n'
             'import math\n'
@@ -4498,6 +4605,34 @@ return lines.join("\n");
             '    "points":points'
             '})\n'
         )
+        return self._isolated_puppet_render(layer_index, py_code)
+
+    def _isolated_puppet_render(self, layer_index, py_code, ctx=None):
+        setup_jsx = (
+            '(function(){'
+            'var comp=app.project.activeItem;'
+            'if(!comp||!(comp instanceof CompItem))return JSON.stringify({error:"no_comp"});'
+            f'var target={int(layer_index)};'
+            'if(target<1||target>comp.numLayers)return JSON.stringify({error:"no_layer"});'
+            + (f'if(comp.id!={ctx["comp_id"]}||comp.layer(target).id!={ctx["layer_id"]})return JSON.stringify({{error:"target_changed"}});' if ctx else '')
+            + 'var states=[];'
+            'for(var i=1;i<=comp.numLayers;i++){'
+            '  var l=comp.layer(i);'
+            '  states.push({id:l.id,enabled:!!l.enabled,solo:!!l.solo});'
+            '  if(i===target){'
+            '    l.enabled=true;'
+            '    l.solo=true;'
+            '  }else if(l.solo){'
+            '    l.solo=false;'
+            '  }'
+            '}'
+            'return JSON.stringify({comp_id:comp.id,states:states});'
+            '})()'
+        )
+        setup = json.loads(self.run_jsx(setup_jsx, timeout=30000))
+        if setup.get("error"):
+            return {"error": f"ERR:{setup['error']}"}
+
         try:
             outline = json.loads(self._run_py(py_code, timeout=180))
         finally:
