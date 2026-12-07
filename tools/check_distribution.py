@@ -62,15 +62,18 @@ async def discover():
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            result = await session.list_tools()
-    tools = {tool.name: tool for tool in result.tools}
-    required = {"ae_native_snapshot", "ae_sample_property", "ae_native_keyframes",
-                "ae_set_native_keyframes", "ae_layer_transforms", "ae_preview_frames",
-                "ae_compare_frames", "ae_script_library", "ae_replay_script",
-                "ae_skills", "ae_skill", "ae_skill_execute", "ae_skill_run",
-                "ae_capture_blocked_ui"}
-    assert required.issubset(tools), required - tools.keys()
-    assert tools["ae_set_native_keyframes"].inputSchema["properties"]["dry_run"]["default"] is True
+            tools = {t.name: t for t in (await session.list_tools()).tools}
+            assert {"ae_apply_plan", "ae_snapshot_diff", "ae_preview_frames", "ae_tools", "ae_invoke"} <= tools.keys()
+            required = {"ae_native_snapshot", "ae_sample_property", "ae_native_keyframes",
+                        "ae_set_native_keyframes", "ae_layer_transforms", "ae_preview_frames",
+                        "ae_compare_frames", "ae_script_library", "ae_replay_script",
+                        "ae_skills", "ae_skill", "ae_skill_execute", "ae_skill_run", "ae_capture_blocked_ui"}
+            result = await session.call_tool("ae_tools", {})
+            catalog = {row["name"] for row in json.loads(result.content[0].text)["tools"]}
+            assert required <= catalog, required - catalog
+            exact = await session.call_tool("ae_tools", {"query":"ae_set_native_keyframes"})
+            schema = json.loads(exact.content[0].text)["tools"][0]["inputSchema"]
+            assert schema["properties"]["dry_run"]["default"] is True
     return sorted(required)
 
 print(json.dumps({"ok": True, "version": expected, "scripts": len(entries),
@@ -87,8 +90,8 @@ def main() -> None:
     expected = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     with zipfile.ZipFile(args.wheel) as wheel:
         names = set(wheel.namelist())
-        required = {"ae_bridge.py", "ae_native_protocol.py", "ae2claude_mcp/server.py",
-                    "ae2claude_mcp/frame_review.py", "ae2claude_mcp/script_library.py",
+        required = {"ae_bridge.py", "ae_native_protocol.py", "ae_window_placement.py", "ae2claude_mcp/server.py",
+                    "ae2claude_mcp/authoring.py", "ae2claude_mcp/frame_review.py", "ae2claude_mcp/script_library.py",
                     "ae2claude_mcp/skills.py", "ae2claude_mcp/skill_reports.py",
                     "ae2claude_mcp/window_capture.py", "ae2claude_mcp/tailnet.py",
                     "ae2claude_mcp/builtin_skills/pv-preflight/SKILL.md",

@@ -4,6 +4,7 @@ import ctypes as C
 from ctypes import wintypes as W
 import json
 import os
+import ntpath
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +13,25 @@ import uuid
 import threading
 
 # Local operator configuration only; never accepted as an MCP argument.
-AE_EXE = os.environ.get("AE2CLAUDE_UI_EXE", str(Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Adobe" / "Adobe After Effects (Beta)" / "Support Files" / "AfterFX (Beta).exe"))
+AE_EXE = os.environ.get("AE2CLAUDE_UI_EXE", "")
+
+def is_ae_process(path):
+    """Exact operator override, otherwise known Adobe installation executables.
+
+    Multiple matching instances still fail closed in select_dialogs().
+    Custom installation roots require AE2CLAUDE_UI_EXE.
+    """
+    normalize = lambda value: ntpath.normcase(ntpath.normpath(value))
+    if not path:
+        return False
+    if AE_EXE:
+        return normalize(path) == normalize(AE_EXE)
+    adobe = ntpath.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Adobe")
+    names = [('Adobe After Effects (Beta)', 'AfterFX (Beta).exe')]
+    names += [(f'Adobe After Effects {year}', 'AfterFX.exe') for year in (2026, 2025, 2024, 2023)]
+    return any(normalize(path) == normalize(ntpath.join(adobe, product, 'Support Files', exe))
+               for product, exe in names)
+
 MAX_DIALOGS = 2
 WORKER_TIMEOUT = 6
 IS_WINDOWS = os.name == 'nt'
@@ -120,7 +139,7 @@ def enumerate_ui():
         if not u.IsWindowVisible(hwnd): return True
         pid=window_pid(u,hwnd)
         if pid not in paths: paths[pid]=process_path(k,pid)
-        if paths[pid].casefold()!=AE_EXE.casefold(): return True
+        if not is_ae_process(paths[pid]): return True
         rect=W.RECT(); cls=C.create_unicode_buffer(256)
         u.GetWindowRect(hwnd,C.byref(rect)); u.GetClassNameW(hwnd,cls,len(cls))
         if rect.right<=rect.left or rect.bottom<=rect.top: return True

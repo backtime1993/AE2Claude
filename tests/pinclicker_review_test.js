@@ -11,9 +11,9 @@ const source = fs.readFileSync(path.join(root, 'extensions/pin-clicker/client/ma
 const marker = '    // --- boot ----------------------------------------------------------------';
 assert.ok(source.includes(marker));
 const instrumented = source.replace(marker,
-    '    globalThis.review = {handleEnsureViewer, evalJSXJson, initMouse, handleHealth}; return;\n' + marker);
+    '    globalThis.review = {handleEnsureViewer, evalJSXJson, initMouse, handleHealth, PORT, hostSeries}; return;\n' + marker);
 
-function fixture(inputRuntime) {
+function fixture(inputRuntime, hostVersion = "27.0") {
     const state = { dispatches: 0, script: null, raw: undefined, opened: [], selected: [] };
     const app = { project: { activeItem: null, numItems: 0 },
         activeViewer: {setActive() {}}, toolName: 'Selection' };
@@ -35,6 +35,7 @@ function fixture(inputRuntime) {
     const fakeFs = {readFileSync() { return '{"version":"test"}'; }, mkdirSync() {}, appendFileSync() {}, appendFile() {}};
     const context = vm.createContext({
         CSInterface: function () { return {
+            getHostEnvironment() { return {appVersion: hostVersion}; },
             getSystemPath() { return root; },
             evalScript(script, callback) {
                 state.dispatches++; state.script = script;
@@ -58,6 +59,14 @@ function fixture(inputRuntime) {
         try { await run(); passed++; }
         catch (error) { failures.push(name + ': ' + error.stack); }
     }
+    await test('per-host panel ports and window classes stay separate', async () => {
+        const beta = fixture(null, '27.0').review;
+        const release = fixture(null, '25.6.4').review;
+        assert.equal(beta.PORT, 8891);
+        assert.equal(release.PORT, 8925);
+        assert.equal(beta.hostSeries, '27.0');
+        assert.equal(release.hostSeries, '25.6');
+    });
     await test('missing comp cannot select a layer in the active comp', async () => {
         const {review, state} = fixture();
         const result = await review.handleEnsureViewer({comp_id: 999, layer_index: 1});

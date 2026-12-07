@@ -1,6 +1,6 @@
 {
   "name": "ae-workbench",
-  "version": "4.5.0",
+  "version": "5.0.0",
   "description": "通过 AE2Claude 的原生 AEGP、MCP、CLI 与安全 JSX 控制 After Effects。",
   "author": {
     "name": "AE2Claude Project",

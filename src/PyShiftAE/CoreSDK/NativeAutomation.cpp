@@ -1,4 +1,5 @@
 #include "NativeAutomation.h"
+#include "HostEvents.h"
 #include "NativeAutomationValidation.h"
 #include "Core.h"
 #include "TaskUtils.h"
@@ -264,13 +265,161 @@ AEGP_StreamValue2 pack(AEGP_StreamRefH stream, AEGP_StreamType type, const Value
     return result;
 }
 
+thread_local int deadlineMs = 120000;
+
 template<typename F> auto dispatch(F function) {
     // Parse Python input before releasing the GIL; only plain C++ data crosses
     // the queue. Convert the result to Python after reacquiring the GIL.
     py::gil_scoped_release release;
-    auto message = enqueueSyncTask(std::move(function));
-    message->wait();
+    auto message = enqueueSyncTask([fn = std::move(function)]() {
+#ifdef _WIN32
+        HWND window = nullptr;
+        auto& suites = SuiteManager::GetInstance().GetSuiteHandler();
+        if (!suites.UtilitySuite6()->AEGP_GetMainHWND(&window) && window && !IsWindowEnabled(window))
+            throw std::runtime_error("host_modal_dialog; outcome=not_started");
+#endif
+        return fn();
+    });
+    message->waitFor(std::chrono::milliseconds(deadlineMs));
     return message->getResult();
+}
+
+
+struct RenderOptions {
+    Sdk& sdk;
+    AEGP_RenderOptionsH comp = nullptr;
+    AEGP_LayerRenderOptionsH layer = nullptr;
+    ~RenderOptions() {
+        if (comp) sdk.suites.RenderOptionsSuite2()->AEGP_Dispose(comp);
+        if (layer) sdk.suites.LayerRenderOptionsSuite1()->AEGP_Dispose(layer);
+    }
+};
+struct FrameReceipt {
+    Sdk& sdk;
+    AEGP_FrameReceiptH handle = nullptr;
+    ~FrameReceipt() { if (handle) sdk.suites.RenderSuite5()->AEGP_CheckinFrame(handle); }
+};
+struct FramePixels {
+    double time;
+    int width, height;
+    std::string rgba;
+    std::string receiptId;
+    bool viewConverted=false;
+};
+struct FrameBatch {
+    int id, width, height;
+    std::string name;
+    std::vector<FramePixels> frames;
+};
+
+FrameBatch renderFrames(int id, int layerID, const std::vector<double>& times, int factor, const std::vector<int>& roi, bool display) {
+    Sdk sdk;
+    auto comp = composition(sdk, id);
+    AEGP_ItemH item = nullptr;
+    check(sdk.comps->AEGP_GetItemFromComp(comp, &item), "render_item");
+    A_long width = 0, height = 0;
+    check(sdk.items->AEGP_GetItemDimensions(item, &width, &height), "render_dimensions");
+    A_Time duration{}, current{};
+    check(sdk.items->AEGP_GetItemDuration(item, &duration), "duration");
+    check(sdk.items->AEGP_GetItemCurrentTime(item, &current), "current_time");
+    Memory name(sdk);
+    check(sdk.items->AEGP_GetItemName(sdk.plugin, item, &name.handle), "render_name");
+    AEGP_ItemViewP view=nullptr;
+    A_Boolean transform=false;
+    if(display){
+        check(sdk.items->AEGP_GetItemMRUView(item,&view),"item_view");
+        if(!view)throw std::runtime_error("target_has_no_color_managed_view");
+        check(sdk.suites.ColorSettingsSuite4()->AEGP_DoesViewHaveColorSpaceXform(view,&transform),"view_transform");
+    }
+    FrameBatch batch{itemId(sdk,item), int(width), int(height), name.text(), {}};
+    if (times.size()>16 || factor<1 || factor>16) throw std::invalid_argument("invalid_frame_request");
+    if (!roi.empty() && (roi.size()!=4 || layerID || factor!=1 || roi[0]<0 || roi[1]<0 ||
+        roi[2]<=roi[0] || roi[3]<=roi[1] || roi[2]>width || roi[3]>height)) throw std::invalid_argument("invalid_render_roi");
+    auto samples=times;
+    if (samples.empty()) samples.push_back(seconds(current));
+    for (auto t:samples) if (!std::isfinite(t) || t<0 || t>seconds(duration)) throw std::invalid_argument("render_time_out_of_range");
+    const auto expectedWidth = roi.empty() ? (width+factor-1)/factor : roi[2]-roi[0];
+    const auto expectedHeight = roi.empty() ? (height+factor-1)/factor : roi[3]-roi[1];
+    constexpr size_t budget=32*1024*1024;
+    if (!layerID && uint64_t(expectedWidth)*expectedHeight*4*samples.size()>budget)
+        throw std::invalid_argument("frame_batch_exceeds_32MiB_select_downsample_or_roi");
+    RenderOptions options{sdk};
+    auto opts=sdk.suites.RenderOptionsSuite2();
+    auto layers=sdk.suites.LayerRenderOptionsSuite1();
+    if (layerID) {
+        check(layers->AEGP_NewFromLayer(sdk.plugin,findLayer(sdk,comp,layerID),&options.layer),"layer_options");
+        check(layers->AEGP_SetWorldType(options.layer,AEGP_WorldType_8),"world_type");
+        check(layers->AEGP_SetDownsampleFactor(options.layer,factor,factor),"downsample");
+        check(layers->AEGP_SetMatteMode(options.layer,AEGP_MatteMode_STRAIGHT),"straight_alpha");
+    } else {
+        check(opts->AEGP_NewFromItem(sdk.plugin,item,&options.comp),"render_options");
+        check(opts->AEGP_SetWorldType(options.comp,AEGP_WorldType_8),"world_type");
+        check(opts->AEGP_SetDownsampleFactor(options.comp,factor,factor),"downsample");
+        check(opts->AEGP_SetMatteMode(options.comp,AEGP_MatteMode_STRAIGHT),"straight_alpha");
+        if (!roi.empty()) {
+            A_LRect rect{};rect.left=roi[0];rect.top=roi[1];rect.right=roi[2];rect.bottom=roi[3];
+            check(opts->AEGP_SetRegionOfInterest(options.comp,&rect),"render_roi");
+        }
+    }
+    size_t total=0;
+    for (auto t:samples) {
+        FrameReceipt receipt{sdk};
+        auto render=sdk.suites.RenderSuite5();
+        if (options.layer) {
+            check(layers->AEGP_SetTime(options.layer,nativeTime(t)),"layer_time");
+            check(render->AEGP_RenderAndCheckoutLayerFrame(options.layer,nullptr,nullptr,&receipt.handle),"layer_render");
+        } else {
+            check(opts->AEGP_SetTime(options.comp,nativeTime(t)),"render_time");
+            check(render->AEGP_RenderAndCheckoutFrame(options.comp,nullptr,nullptr,&receipt.handle),"frame_render");
+        }
+        AEGP_WorldH world=nullptr;
+        check(render->AEGP_GetReceiptWorld(receipt.handle,&world),"receipt_world");
+        auto worlds=sdk.suites.WorldSuite3();
+        A_long w=0,h=0;
+        A_u_long stride=0;
+        PF_Pixel8* ptr=nullptr;
+        check(worlds->AEGP_GetSize(world,&w,&h),"world_size");
+        struct ViewWorld{AEGP_WorldSuite3* s;AEGP_WorldH h=nullptr;~ViewWorld(){if(h)s->AEGP_Dispose(h);}} converted{worlds};
+        if(transform){
+            check(worlds->AEGP_New(sdk.plugin,AEGP_WorldType_8,w,h,&converted.h),"view_world");
+            check(sdk.suites.ColorSettingsSuite4()->AEGP_XformWorkingToViewColorSpace(view,world,converted.h),"view_conversion");
+            world=converted.h;
+        }
+        check(worlds->AEGP_GetRowBytes(world,&stride),"row_bytes");
+        check(worlds->AEGP_GetBaseAddr8(world,&ptr),"world_pixels");
+        int x0=0,y0=0,ow=w,oh=h;
+        if (!roi.empty()) {
+            if (w==width && h==height) {x0=roi[0];y0=roi[1];}
+            else if (w!=expectedWidth || h!=expectedHeight) throw std::runtime_error("unexpected_roi_layout");
+            ow=expectedWidth;oh=expectedHeight;
+        }
+        if (!ptr || ow<1 || oh<1 || stride<uint64_t(w)*4 || uint64_t(ow)*oh*4>budget-total)
+            throw std::runtime_error("invalid_world_or_frame_budget");
+        total+=size_t(ow)*oh*4;
+        FramePixels frame{t,ow,oh,std::string(size_t(ow)*oh*4,'\0')};
+        frame.viewConverted=transform!=0;
+        Memory guid(sdk);
+        if(!sdk.suites.RenderSuite5()->AEGP_GetReceiptGuid(receipt.handle,&guid.handle) && guid.handle){
+            AEGP_MemSize size=0; void* ptr=nullptr;
+            auto mem=sdk.suites.MemorySuite1();
+            if(!mem->AEGP_GetMemHandleSize(guid.handle,&size) && size>0 && size<=512 && !mem->AEGP_LockMemHandle(guid.handle,&ptr)){
+                guid.locked=true;
+                const char hex[]="0123456789abcdef";
+                for(AEGP_MemSize j=0;ptr && j<size;j++){
+                    auto v=static_cast<const unsigned char*>(ptr)[j];frame.receiptId+=hex[v>>4];frame.receiptId+=hex[v&15];
+                }
+            }
+        }
+        auto dst=frame.rgba.data();
+        for(int y=0;y<oh;y++){
+            auto row=reinterpret_cast<const PF_Pixel8*>(reinterpret_cast<const char*>(ptr)+(y+y0)*size_t(stride))+x0;
+            for(int x=0;x<ow;x++){
+                *dst++=row[x].red; *dst++=row[x].green; *dst++=row[x].blue; *dst++=row[x].alpha;
+            }
+        }
+        batch.frames.push_back(std::move(frame));
+    }
+    return batch;
 }
 
 py::dict base() {
@@ -645,7 +794,142 @@ Matrices transforms(int compID,const std::vector<int>& layerIDs,const std::vecto
 }
 }
 
+static py::dict keyResponse(const Keys& data,int layerID,int start) {
+        py::list rows;
+        for(const auto& r:data.rows) rows.append(py::dict("index"_a=r.index,"time"_a=seconds(r.time),"timeRational"_a=py::dict("value"_a=r.time.value,"scale"_a=r.time.scale),"value"_a=py::cast(r.value),"inInterpolation"_a=r.in,"outInterpolation"_a=r.out,"flags"_a=r.flags,"temporalEase"_a=r.ease,"spatialTangents"_a=r.tangents));
+        auto result=base(); result["compId"]=data.comp; result["layerId"]=layerID; result["streamType"]=data.type;
+        result["total"]=data.total; result["startIndex"]=start; result["keyframes"]=rows;
+        result["truncated"]=start+static_cast<int>(data.rows.size())<data.total; return result;
+}
+
+int nativeDispatchTimeout() { return deadlineMs; }
+AEGP_LayerH resolveAgentTarget(int compID,int id,int index,const std::string& name,A_Time* time) {
+    Sdk sdk;
+#ifdef _WIN32
+    HWND window=nullptr;
+    if (!sdk.suites.UtilitySuite6()->AEGP_GetMainHWND(&window) && window && !IsWindowEnabled(window))
+        throw std::runtime_error("host_modal_dialog; outcome=not_started");
+#endif
+    auto c=composition(sdk,compID);
+    AEGP_ItemH item=nullptr;
+    check(sdk.comps->AEGP_GetItemFromComp(c,&item),"comp_item");
+    check(sdk.items->AEGP_GetItemCurrentTime(item,time),"current_time");
+    if(id) return findLayer(sdk,c,id);
+    A_long count=0;
+    check(sdk.layers->AEGP_GetCompNumLayers(c,&count),"layer_count");
+    AEGP_LayerH found=nullptr;
+    for(int i=0;i<count;i++){
+        if(index && index!=i+1)continue;
+        AEGP_LayerH l=nullptr;
+        check(sdk.layers->AEGP_GetCompLayerByIndex(c,i,&l),"layer_index");
+        if(index)return l;
+        Memory n(sdk),src(sdk);
+        check(sdk.layers->AEGP_GetLayerName(sdk.plugin,l,&n.handle,&src.handle),"layer_name");
+        auto label=n.text();
+        if((label.empty()?src.text():label)==name){
+            if(found)throw std::runtime_error("ambiguous_layer_name");
+            found=l;
+        }
+    }
+    if(!found)throw std::runtime_error("layer_not_found");
+    return found;
+}
+
 void bindNativeAutomation(py::module_& m) {
+    m.def("host_events",[](uint64_t after){
+        py::list rows;
+        for(const auto& e:HostEvents::since(after))rows.append(py::dict("sequence"_a=e.sequence,"type"_a=e.type,"job"_a=e.job,"item"_a=e.item,"detail"_a=e.detail));
+        return rows;
+    });
+    m.def("native_set_stream_flag",[](int compID,int layerID,py::list path,std::string flag,bool value,bool dry){
+        auto parsed=parsePath(path);
+        if(flag!="active" && flag!="hidden")throw std::invalid_argument("unsupported stream flag");
+        auto test=flag=="active"?AEGP_DynStreamFlag_ACTIVE_EYEBALL:AEGP_DynStreamFlag_HIDDEN;
+        auto flags=dispatch([=]{
+            Sdk sdk;auto comp=composition(sdk,compID);Stream stream(sdk);stream.resolve(findLayer(sdk,comp,layerID),parsed);
+            AEGP_DynStreamFlags bits=0;
+            check(sdk.dynamic->AEGP_GetDynamicStreamFlags(stream.get(),&bits),"get_stream_flags");
+            if(!dry && bool(bits&test)!=value){
+                check(sdk.dynamic->AEGP_SetDynamicStreamFlag(stream.get(),test,TRUE,value),"set_stream_flag");
+                check(sdk.dynamic->AEGP_GetDynamicStreamFlags(stream.get(),&bits),"read_stream_flags");
+                if(bool(bits&test)!=value)throw std::runtime_error("flag_not_applied");
+            }
+            return bits;
+        });
+        auto r=base();r["dryRun"]=dry;r["flags"]=flags;r["value"]=bool(flags&test);return r;
+    },py::arg("comp_id"),py::arg("layer_id"),py::arg("path"),py::arg("flag"),py::arg("value"),py::arg("dry_run"));
+    m.def("native_audio_envelope",[](int compID,double start,double duration,int windowMs){
+        if(start<0 || duration<=0 || duration>120 || windowMs<10 || windowMs>500)
+            throw std::invalid_argument("invalid_audio_range");
+        auto values=dispatch([=]{
+            Sdk sdk;auto c=composition(sdk,compID);AEGP_ItemH item=nullptr;
+            check(sdk.comps->AEGP_GetItemFromComp(c,&item),"comp_item");
+            A_Time end{};check(sdk.items->AEGP_GetItemDuration(item,&end),"duration");
+            if(start+duration>seconds(end)+.00001)throw std::invalid_argument("audio_range_outside_comp");
+            auto t=nativeTime(start),d=nativeTime(duration);
+            auto suite=sdk.suites.SoundDataSuite1();
+            struct Sound {AEGP_SoundDataSuite1* s;AEGP_SoundDataH h=nullptr;bool locked=false;
+                ~Sound(){if(locked)s->AEGP_UnlockSoundDataSamples(h);if(h)s->AEGP_DisposeSoundData(h);}} sound{suite};
+            AEGP_SoundDataFormat format{22050,AEGP_SoundEncoding_FLOAT,4,1};
+            check(sdk.suites.RenderSuite5()->AEGP_RenderNewItemSoundData(item,&t,&d,&format,nullptr,nullptr,&sound.h),"render_audio");
+            std::vector<double> rms;
+            if(!sound.h)return rms;
+            A_long n=0;void* ptr=nullptr;
+            check(suite->AEGP_GetNumSamples(sound.h,&n),"sample_count");
+            check(suite->AEGP_GetSoundDataFormat(sound.h,&format),"sample_format");
+            if(format.encoding!=AEGP_SoundEncoding_FLOAT||format.num_channelsL!=1||format.sample_rateF!=22050||n<0||n>2650000)
+                throw std::runtime_error("unexpected_pcm_format");
+            check(suite->AEGP_LockSoundDataSamples(sound.h,&ptr),"pcm_lock");sound.locked=true;
+            if(!ptr && n)throw std::runtime_error("missing_pcm");
+            auto pcm=static_cast<const float*>(ptr);
+            for(int i=0;i<n;){
+                int j=(std::min)(int(n),int(std::llround((rms.size()+1)*22.05*windowMs)));
+                double sum=0;for(int k=i;k<j;k++)sum+=double(pcm[k])*pcm[k];
+                rms.push_back(std::sqrt(sum/(j-i)));i=j;
+            }
+            return rms;
+        });
+        auto result=base();result["rms"]=values;result["start"]=start;result["windowMs"]=windowMs;return result;
+    },py::arg("comp_id"),py::arg("start"),py::arg("duration"),py::arg("window_ms"));
+    m.def("native_text_outlines",[](int compID,int layerID,double time){
+        auto data=dispatch([=]{
+            Sdk sdk;auto c=composition(sdk,compID);auto l=findLayer(sdk,c,layerID);
+            AEGP_ObjectType type{};check(sdk.layers->AEGP_GetLayerObjectType(l,&type),"layer_type");
+            if(type!=AEGP_ObjectType_TEXT)throw std::invalid_argument("text_layer_required");
+            auto ct=nativeTime(time);A_Time lt{};check(sdk.layers->AEGP_ConvertCompToLayerTime(l,&ct,&lt),"layer_time");
+            auto text=sdk.suites.TextLayerSuite1();auto paths=sdk.suites.PathDataSuite1();
+            struct Outline{AEGP_TextLayerSuite1* s;AEGP_TextOutlinesH h=nullptr;~Outline(){if(h)s->AEGP_DisposeTextOutlines(h);}} outline{text};
+            check(text->AEGP_GetNewTextOutlines(l,&lt,&outline.h),"text_outline");
+            A_long n=0;check(text->AEGP_GetNumTextOutlines(outline.h,&n),"outline_count");
+            if(n>4096)throw std::runtime_error("outline_budget");
+            std::vector<std::vector<std::array<double,6>>> shapes;size_t total=0;
+            for(A_long i=0;i<n;i++){PF_PathOutlinePtr path=nullptr;check(text->AEGP_GetIndexedTextOutline(outline.h,i,&path),"outline");
+                A_long count=0;PF_Boolean open=0;
+                check(paths->PF_PathNumSegments(nullptr,path,&count),"path_segments");
+                check(paths->PF_PathIsOpen(nullptr,path,&open),"path_open");
+                total+=count+1;if(total>65536)throw std::runtime_error("outline_vertex_budget");
+                std::vector<std::array<double,6>> vertices;
+                for(A_long j=0;j<count+(open?1:0);j++){PF_PathVertex v{};check(paths->PF_PathVertexInfo(nullptr,path,j,&v),"vertex");
+                    vertices.push_back({v.x,v.y,v.tan_in_x,v.tan_in_y,v.tan_out_x,v.tan_out_y});}
+                shapes.push_back(std::move(vertices));
+            }
+            return shapes;
+        });
+        auto out=base();out["contours"]=data;out["space"]="layer";return out;
+    },py::arg("comp_id"),py::arg("layer_id"),py::arg("time"));
+    m.def("native_render_frames", [](int compID,int layerID,std::vector<double> times,int factor,std::vector<int> roi,bool display) {
+        auto batch=dispatch([=]{return renderFrames(compID,layerID,times,factor,roi,display);});
+        py::list frames;
+        for(const auto& f:batch.frames)
+            frames.append(py::dict("width"_a=f.width,"height"_a=f.height,"time"_a=f.time,"receiptId"_a=f.receiptId,"viewConverted"_a=f.viewConverted,"rgba"_a=py::bytes(f.rgba)));
+        auto result=base();result["compId"]=batch.id;result["comp"]=batch.name;
+        result["width"]=batch.width;result["height"]=batch.height;result["frames"]=frames;
+        return result;
+    },"comp_id"_a,"layer_id"_a,"times"_a,"downsample"_a,"roi"_a,"display"_a=false);
+    m.def("native_set_dispatch_deadline", [](int ms) {
+        if (ms < 1 || ms > 600000) throw std::invalid_argument("invalid_native_deadline");
+        deadlineMs = ms;
+    });
     m.def("native_set_keyframe_ease",[](int compID,int layerID,py::list path,py::list input,bool dryRun,std::string name){
         ids(compID,layerID);validUndo(name);auto parsed=parsePath(path);limit(static_cast<int>(input.size()),NativeAutomation::kMaxKeys);
         std::vector<EaseFrame> frames;std::set<int> seen;
@@ -746,14 +1030,25 @@ void bindNativeAutomation(py::module_& m) {
         result["values"]=data.values; result["preExpression"]=preExpression; return result;
     },py::arg("comp_id"),py::arg("layer_id"),py::arg("path"),py::arg("times"),py::arg("pre_expression")=false);
 
+    m.def("native_get_keyframes_batch", [](int compID,py::list targets,int maximum){
+        if(targets.empty() || targets.size()>128 || maximum<1 || maximum>4096)
+            throw std::invalid_argument("invalid_keyframe_batch");
+        std::vector<std::pair<int,Path>> parsed;
+        for(auto t:targets){auto d=t.cast<py::dict>();parsed.emplace_back(d["layer_id"].cast<int>(),parsePath(d["path"].cast<py::list>()));}
+        auto data=dispatch([=]{
+            std::vector<Keys> rows; size_t count=0;
+            for(const auto& p:parsed){auto k=readKeys(compID,p.first,p.second,0,maximum);
+                count+=k.rows.size();if(count>16384)throw std::invalid_argument("keyframe_batch_budget");
+                rows.push_back(std::move(k));}
+            return rows;
+        });
+        py::list rows;for(size_t i=0;i<data.size();i++)rows.append(keyResponse(data[i],parsed[i].first,0));
+        auto out=base();out["results"]=rows;return out;
+    },py::arg("comp_id"),py::arg("targets"),py::arg("max_keys"));
     m.def("native_get_keyframes", [](int compID,int layerID,py::list path,int start,int maximum) {
         ids(compID,layerID); limit(maximum,NativeAutomation::kMaxKeys); if(start<0 || start>1000000) throw std::invalid_argument("invalid zero-based start");
         auto parsed=parsePath(path); const auto data=dispatch([=] {return readKeys(compID,layerID,parsed,start,maximum);});
-        py::list rows;
-        for(const auto& r:data.rows) rows.append(py::dict("index"_a=r.index,"time"_a=seconds(r.time),"timeRational"_a=py::dict("value"_a=r.time.value,"scale"_a=r.time.scale),"value"_a=py::cast(r.value),"inInterpolation"_a=r.in,"outInterpolation"_a=r.out,"flags"_a=r.flags,"temporalEase"_a=r.ease,"spatialTangents"_a=r.tangents));
-        auto result=base(); result["compId"]=data.comp; result["layerId"]=layerID; result["streamType"]=data.type;
-        result["total"]=data.total; result["startIndex"]=start; result["keyframes"]=rows;
-        result["truncated"]=start+static_cast<int>(data.rows.size())<data.total; return result;
+        return keyResponse(data,layerID,start);
     },py::arg("comp_id"),py::arg("layer_id"),py::arg("path"),py::arg("start_index")=0,py::arg("max_keys")=1000);
 
     m.def("native_set_keyframes", [](int compID,int layerID,py::list path,py::list input,bool dryRun,std::string undoName) {

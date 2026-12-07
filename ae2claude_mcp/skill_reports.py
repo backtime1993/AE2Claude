@@ -274,9 +274,20 @@ def run_motion_review(call: Callable, options: dict) -> dict:
             limitations.append("Animated property discovery truncated")
         coverage.update({"compId": data["compId"], "fps": data["fps"],
                          "propertiesDiscovered": len(data["targets"]), "propertiesReviewed": 0, "keysReviewed": 0})
-        for target in data["targets"]:
+        targets=data["targets"]
+        grouped={}
+        if len(targets)>1:
+            for i in range(0,len(targets),max(1,min(64,16384//max_keys))):
+                group=targets[i:i+max(1,min(64,16384//max_keys))]
+                result=call("get_native_keyframes_batch",comp_id=data["compId"],max_keys=max_keys,
+                            targets=[{"layer_id":t["layerId"],"path":t["path"]} for t in group])
+                if result.get("ok"):
+                    grouped.update((id(t),r) for t,r in zip(group,result["results"]))
+                elif result.get("kind")!="native_unavailable":
+                    raise RuntimeError(result.get("error","keyframe batch failed"))
+        for target in targets:
             try:
-                result = call("get_native_keyframes", layer_id=target["layerId"], path=target["path"],
+                result = grouped.get(id(target)) or call("get_native_keyframes", layer_id=target["layerId"], path=target["path"],
                               comp_id=data["compId"], max_keys=max_keys)
                 if result.get("truncated"):
                     limitations.append("Keyframe read truncated: " + str(target))

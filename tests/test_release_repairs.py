@@ -122,16 +122,21 @@ class PreviewDeadlineTests(unittest.TestCase):
     def test_native_read_spends_the_same_budget_as_png_wait(self):
         from ae2claude_mcp import previews
         from unittest.mock import Mock
-        bridge=Mock()
-        bridge.run_jsx.return_value=json.dumps({"ok":True})
+        bridge = Mock()
+        clock = Mock(return_value=0.0)
+
+        def slow_render(*args, **kwargs):
+            clock.return_value = 2.0
+            return json.dumps({"ok": True})
+
+        bridge.run_jsx.side_effect = slow_render
         with tempfile.TemporaryDirectory() as directory:
-            with patch.dict(os.environ, {"AE2CLAUDE_PREVIEW_ROOT":directory}):
-                with patch.object(previews,'prune_previews'):
-                    with patch.object(previews.time,'monotonic',side_effect=[0,2]):
-                        with patch.object(previews,'_wait_for_complete_file') as wait:
-                            with self.assertRaises(TimeoutError):
-                                previews.render_preview(bridge,timeout_ms=100)
-                        wait.assert_not_called()
+            with patch.dict(os.environ, {"AE2CLAUDE_PREVIEW_ROOT": directory}), \
+                 patch.object(previews.time, "monotonic", clock), \
+                 patch.object(previews, "_wait_for_complete_file") as wait:
+                with self.assertRaises(TimeoutError):
+                    previews.render_preview(bridge, timeout_ms=100)
+                wait.assert_not_called()
         self.assertEqual(bridge.run_jsx.call_count,1)
 
     def test_invalid_deadline_never_dispatches(self):
@@ -145,17 +150,26 @@ class PreviewDeadlineTests(unittest.TestCase):
 
 
 class StressHostSelectionTests(unittest.TestCase):
+    def test_jsx_pressure_uses_the_same_default_endpoint_as_the_bridge(self):
+        with patch.object(stress_test.AEBridge, '_check_connection'):
+            with stress_test.AEBridge() as bridge:
+                expected = bridge._base_url + '/jsx'
+        response = io.BytesIO(json.dumps({'ok': True, 'result': '26.5'}).encode())
+        with patch.object(stress_test.urllib.request, 'urlopen', return_value=response) as send:
+            self.assertTrue(stress_test.post_jsx('app.version')['ok'])
+        self.assertEqual(send.call_args.args[0].full_url, expected)
+
     def test_wrong_host_is_rejected_before_any_pressure_or_fixture_write(self):
         for pin_version, jsx_version in [("27.0x58", "25.6.4x3"), ("25.6.4x3", "27.0x58")]:
             with self.subTest(pin=pin_version, jsx=jsx_version):
                 with tempfile.TemporaryDirectory() as directory:
                     output = str(Path(directory) / "report.json")
                     def health(url):
-                        if ":18889/" in url:
+                        if ":18925/" in url:
                             return {"status": "ok", "module_available": True}
                         package = json.loads((stress_test.ROOT / "extensions/pin-clicker/package.json").read_text(encoding="utf-8"))
                         return {"ok": True, "extension_version": package["version"], "ae": {"version": pin_version}}
-                    with patch("sys.argv", ["stress_test", "--ae-major", "25", "--output", output]), \
+                    with patch.dict(os.environ, {"AE2CLAUDE_PORT":"18925"}), patch("sys.argv", ["stress_test", "--ae-major", "25", "--output", output]), \
                          patch.object(stress_test, "process_snapshot", return_value={}), \
                          patch.object(stress_test, "get_json", side_effect=health), \
                          patch.object(stress_test, "post_jsx", return_value={"ok": True, "result": jsx_version}), \

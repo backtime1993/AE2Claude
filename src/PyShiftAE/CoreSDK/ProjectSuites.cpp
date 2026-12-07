@@ -161,7 +161,7 @@ Result<void> SetProjectTimeDisplay2(Result<AEGP_ProjectH> projH,
 		result.error = err;
 		return result;
 	}
-	err = suites.ProjSuite6()->AEGP_SetProjectTimeDisplay(proj, reinterpret_cast<AEGP_TimeDisplay3*>(&timeDisplay));
+	err = suites.ProjSuite5()->AEGP_SetProjectTimeDisplay(proj, &timeDisplay);
 
 	Result<void> result(err);
 	return result;

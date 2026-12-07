@@ -11,7 +11,7 @@ from typing import Any
 
 from .properties import normalize_layer_ref, normalize_path
 
-READ_ACTIONS = {"essential_graphics", "essential_properties", "shape_contents"}
+READ_ACTIONS = {"templates","essential_graphics", "essential_properties", "shape_contents"}
 ACTIONS = READ_ACTIONS | {"expose_control", "rename_control", "essential_property", "export_mogrt",
     "shape_operator", "stroke_dashes", "text_range", "keyframe_interpolation",
     "create_folder", "project_items", "render_output", "template_settings"}
@@ -39,13 +39,8 @@ def number(value: Any, field: str, minimum: float | None = None) -> float:
     return value
 
 
-def normalize(action: str, options: dict | None, dry_run: bool) -> dict:
-    if not isinstance(action, str) or action not in ACTIONS:
-        raise ValueError(f"Unknown production action: {action}")
-    if type(dry_run) is not bool or (options is not None and not isinstance(options, dict)):
-        raise ValueError("dry_run must be boolean; options must be an object")
-    o = dict(options or {})
-    fields = {
+FIELDS = {
+        "templates":set(),
         "essential_graphics": set(), "essential_properties": {"layer", "max_nodes"},
         "shape_contents": {"layer", "max_nodes"},
         "expose_control": {"layer", "path", "name"}, "rename_control": {"index", "name"},
@@ -59,7 +54,31 @@ def normalize(action: str, options: dict | None, dry_run: bool) -> dict:
         "create_folder": {"name", "parent_id"}, "project_items": {"changes", "fix_expressions"},
         "render_output": {"output_path", "render_template", "output_template", "overwrite"},
         "template_settings": {"name"},
-    }[action] | {"comp_id"}
+}
+
+def option_schemas():
+    types={"comp_id":"integer","layer":["integer","string","object"],"path":"array","max_nodes":"integer",
+           "index":"integer","key_index":"integer","start":"integer","end":"integer","parent_id":"integer",
+           "alternate_source_id":"integer","time":"number","offset":"number","enabled":"boolean",
+           "overwrite":"boolean","fix_expressions":"boolean","temporal_auto_bezier":"boolean",
+           "temporal_continuous":"boolean","dashes":"array","key_indices":"array","changes":"array"}
+    required={"essential_properties":["layer"],"shape_contents":["layer"],"expose_control":["layer","path"],
+              "rename_control":["index","name"],"essential_property":["layer","path"],"export_mogrt":["output_dir"],
+              "shape_operator":["layer","operation"],"stroke_dashes":["layer","path","dashes"],"text_range":["layer","start","end","text"],
+              "keyframe_interpolation":["layer","path","key_indices","in_type"],"create_folder":["name"],"template_settings":["name"],
+              "project_items":["changes"],"render_output":["output_path"]}
+    return {a:{"type":"object","additionalProperties":False,"required":required.get(a,[]),
+               "properties":{k:({"type":types.get(k,"string")} if k!="value" else {}) for k in sorted(fields|{"comp_id"})}}
+            for a,fields in FIELDS.items()}
+
+
+def normalize(action: str, options: dict | None, dry_run: bool) -> dict:
+    if not isinstance(action, str) or action not in ACTIONS:
+        raise ValueError(f"Unknown production action: {action}")
+    if type(dry_run) is not bool or (options is not None and not isinstance(options, dict)):
+        raise ValueError("dry_run must be boolean; options must be an object")
+    o = dict(options or {})
+    fields = FIELDS[action] | {"comp_id"}
     if set(o) - fields:
         raise ValueError(f"Unsupported {action} options: {sorted(set(o) - fields)}")
     cfg = {"action": action, "compId": stable_id(o.pop("comp_id", 0), "comp_id"),
@@ -229,6 +248,10 @@ try{
    else if(cfg.time!==undefined&&cfg.time!==null)target.setValueAtTime(cfg.time,cfg.value);else target.setValue(cfg.value);
    var atTime=cfg.time!==undefined&&cfg.time!==null;
    result.result={path:cfg.path,time:atTime?cfg.time:null,value:replacement?null:(atTime?target.valueAtTime(cfg.time,false):target.value),alternateSourceId:replacement?target.alternateSource.id:null};}
+ }else if(cfg.action==='templates'){
+  var templates=[],outputs=[],rq=app.project.renderQueue;
+  if(rq.numItems){var item=rq.item(1);templates=item.templates;if(item.numOutputModules)outputs=item.outputModule(1).templates;}
+  result.result={renderTemplates:templates,outputTemplates:outputs,available:rq.numItems>0};
  }else if(cfg.action==='template_settings'){
   need(c.motionGraphicsTemplateName!==undefined,'mogrt_name_unavailable');result.plan={compId:c.id,oldName:c.motionGraphicsTemplateName,name:cfg.name};
   if(!cfg.dryRun){begin();c.motionGraphicsTemplateName=cfg.name;result.result=eg();need(result.result.name===cfg.name,'mogrt_name_readback_failed');}

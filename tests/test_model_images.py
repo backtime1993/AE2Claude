@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import os
+import random
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,24 @@ class ModelImageTests(unittest.TestCase):
             self.assertEqual(preview.size, (200, 300))
         overview = prepare_image(str(source))
         self.assertEqual(overview["height"], 1600)
+
+    def test_fast_webp_and_same_resolution_budget_fallback(self):
+        pixels = random.Random(42).randbytes(192 * 128 * 3)
+        image = Image.frombytes("RGB", (192, 128), pixels)
+        source = self.source(image)
+        expected = []
+        for quality, method in ((90, 2), (88, 4)):
+            buffer = io.BytesIO()
+            image.save(buffer, format="WEBP", quality=quality, method=method, exact=True)
+            expected.append(buffer.getvalue())
+        fast, compact = expected
+        self.assertGreater(len(fast), len(compact))
+        for budget, pair, data in ((len(fast), (90, 2), fast), (len(compact), (88, 4), compact)):
+            with self.subTest(budget=budget), patch("ae2claude_mcp.model_images.MAX_BYTES", budget):
+                result = prepare_image(str(source))
+                self.assertEqual((result["quality"], result["method"]), pair)
+                self.assertEqual((result["width"], result["height"]), image.size)
+                self.assertEqual(Path(result["path"]).read_bytes(), data)
 
     def test_noise_obeys_budget_and_dimension_floor(self):
         source = self.source(Image.frombytes("RGBA", (1800, 1800), os.urandom(1800 * 1800 * 4)))

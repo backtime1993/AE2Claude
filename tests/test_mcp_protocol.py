@@ -14,6 +14,7 @@ class MCPProtocolTests(unittest.IsolatedAsyncioTestCase):
         params = StdioServerParameters(
             command=sys.executable,
             args=["-m", "ae2claude_mcp.server"],
+            env={**os.environ,"AE2CLAUDE_TOOL_PROFILE":"full"},
         )
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
@@ -66,6 +67,7 @@ class MCPProtocolTests(unittest.IsolatedAsyncioTestCase):
         params = StdioServerParameters(
             command=sys.executable,
             args=["-m", "ae2claude_mcp.server"],
+            env={**os.environ,"AE2CLAUDE_TOOL_PROFILE":"full"},
         )
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:

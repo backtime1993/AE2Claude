@@ -1,3 +1,4 @@
+#include "NativeAutomationValidation.h"
 #include "RenderOptionsSuites.h"
 
 
@@ -66,9 +67,8 @@ Result<AEGP_RenderOptionsH> setTime(Result<AEGP_RenderOptionsH> roH, float time)
 {
 	AEGP_SuiteHandler& suites = SuiteManager::GetInstance().GetSuiteHandler();
 	A_Err err = A_Err_NONE;
-	A_Time timeT;
-	timeT.value = static_cast<A_long>(time * 1000000);  // Convert seconds to microseconds.
-	timeT.scale = 1000000;  // Set the scale factor to 1,000,000.
+	const auto rational = NativeAutomation::timeFromSeconds(time);
+	A_Time timeT{rational.value, rational.scale};
 	ERR(suites.RenderOptionsSuite1()->AEGP_SetTime(roH.value, timeT));  // Set render time.
 
 	Result<AEGP_RenderOptionsH> result;
@@ -82,9 +82,8 @@ Result<AEGP_LayerRenderOptionsH> setLayerTime(Result<AEGP_LayerRenderOptionsH> r
 {
 	AEGP_SuiteHandler& suites = SuiteManager::GetInstance().GetSuiteHandler();
 	A_Err err = A_Err_NONE;
-	A_Time timeT;
-	timeT.value = static_cast<A_long>(time * 1000000);
-	timeT.scale = 1000000;
+	const auto rational = NativeAutomation::timeFromSeconds(time);
+	A_Time timeT{rational.value, rational.scale};
 	ERR(suites.LayerRenderOptionsSuite1()->AEGP_SetTime(roH.value, timeT));
 
 	Result<AEGP_LayerRenderOptionsH> result;
