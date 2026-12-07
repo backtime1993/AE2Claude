@@ -113,9 +113,10 @@ Result<void> setKeyframeTemporalEase(
     AEGP_SuiteHandler& suites = SuiteManager::GetInstance().GetSuiteHandler();
     A_Err err = A_Err_NONE;
 
-    ERR(suites.KeyframeSuite5()->AEGP_SetKeyframeTemporalEase(
-        streamH.value, static_cast<AEGP_KeyframeIndex>(kf_index),
-        num_dims, in_ease, out_ease));
+    for (A_long dim = 0; dim < num_dims && !err; ++dim) {
+        err = suites.KeyframeSuite5()->AEGP_SetKeyframeTemporalEase(
+            streamH.value, static_cast<AEGP_KeyframeIndex>(kf_index), dim, in_ease + dim, out_ease + dim);
+    }
 
     Result<void> result;
     result.error = err;

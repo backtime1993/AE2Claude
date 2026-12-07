@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=75", "setuptools-rust>=1.11,<2"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ae2claude"
-version = "4.5.0"
+version = "5.0.0"
 description = "Native After Effects bridge with a safe MCP interface for AI agents"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -14,6 +14,8 @@ dependencies = [
     "mcp>=1.27,<2",
     "pillow>=11,<13",
     "numpy>=2,<3",
+    "scipy>=1.14,<2",
+    "scikit-image>=0.25,<1",
     "PyYAML>=6,<7",
 ]
 
@@ -22,7 +24,12 @@ ae2claude = "ae2claude_mcp.cli:main"
 ae2claude-mcp = "ae2claude_mcp.server:main"
 
 [tool.setuptools]
-py-modules = ["ae_bridge", "ae_native_protocol", "pin_cmd"]
+py-modules = ["ae_bridge", "ae_native_protocol", "ae_window_placement", "pin_cmd"]
+
+[dependency-groups]
+test = [
+    "pytest>=9,<10",
+]
 
 [tool.setuptools.packages.find]
 include = ["ae2claude_mcp*"]
@@ -33,6 +40,22 @@ ae2claude_mcp = ["builtin_skills/*/SKILL.md"]
 [tool.setuptools.data-files]
 "share/ae2claude/scripts" = ["scripts/*.jsx", "scripts/registry.json"]
 "share/ae2claude/pin-clicker/python" = ["extensions/pin-clicker/python/pin_placer.py"]
+
+[[tool.setuptools-rust.ext-modules]]
+target = "ae2claude_mcp._preview_png"
+path = "native/preview-png/Cargo.toml"
+binding = "PyO3"
+args = ["--locked"]
+debug = false
+optional = true
+
+[[tool.setuptools-rust.ext-modules]]
+target = "ae2claude_mcp._puppet_sections"
+path = "native/puppet-sections/Cargo.toml"
+binding = "PyO3"
+args = ["--locked"]
+debug = false
+optional = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

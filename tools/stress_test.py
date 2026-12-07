@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import statistics
 import random
 import threading
@@ -24,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from ae_bridge import AEBridge  # noqa: E402
+from ae_bridge import AEBridge, configured_bridge_port, pin_port_for_bridge  # noqa: E402
 from ae2claude_mcp.server import ae_ping  # noqa: E402
 
 
@@ -85,7 +86,7 @@ def get_json(url: str) -> dict[str, Any]:
 
 def post_jsx(source: str, *, retry_busy: bool = False, retry_seconds: float = 5.0) -> dict[str, Any]:
     request = urllib.request.Request(
-        "http://127.0.0.1:18889/jsx",
+        f"http://127.0.0.1:{configured_bridge_port()}/jsx",
         data=source.encode("utf-8"),
         headers={"Content-Type": "text/plain; charset=utf-8"},
     )
@@ -319,6 +320,7 @@ def main() -> int:
     parser.add_argument("--agent-operations", type=int, default=200)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    os.environ.setdefault("AE2CLAUDE_PORT", "18925" if args.ae_major == 25 else "18889")
 
     if args.ae_major < 1:
         parser.error("ae-major must be positive")
@@ -337,12 +339,12 @@ def main() -> int:
     before = process_snapshot()
 
     def bridge_health() -> None:
-        payload = get_json("http://127.0.0.1:18889/health")
+        payload = get_json(f"http://127.0.0.1:{configured_bridge_port()}/health")
         if payload.get("status") != "ok" or not payload.get("module_available"):
             raise RuntimeError(f"bad bridge health: {payload}")
 
     def pin_health() -> None:
-        payload = get_json("http://127.0.0.1:8891/health")
+        payload = get_json(f"http://127.0.0.1:{pin_port_for_bridge(configured_bridge_port())}/health")
         if not str(payload.get("ae", {}).get("version", "")).startswith(str(args.ae_major) + "."):
             raise RuntimeError("PinClicker is connected to a different AE version")
         if not payload.get("ok") or payload.get("extension_version") != json.loads((ROOT / "extensions/pin-clicker/package.json").read_text(encoding="utf-8"))["version"]:

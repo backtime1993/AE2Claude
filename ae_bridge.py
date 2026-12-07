@@ -20,6 +20,7 @@ AE Bridge - Universal After Effects Automation via PyShiftAE
 依赖: 无外部依赖 (仅 Python 标准库)
 """
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
 import sys
@@ -32,29 +33,65 @@ import urllib.parse
 import http.client
 from typing import Optional, List, Dict, Any, Tuple, Union
 
-__version__ = "4.5.0"
+__version__ = "5.0.0"
+
+@lru_cache(maxsize=1)
+def _puppet_extension_path():
+    from importlib.util import find_spec
+
+    try:
+        spec = find_spec("ae2claude_mcp._puppet_sections")
+    except (ImportError, ValueError):
+        return None
+    return spec.origin if spec else None
+
+
+def installed_bridge_port(script_path):
+    installation = Path(script_path).resolve().parent.parent.parent.name.casefold()
+    return 18925 if installation == "adobe after effects 2025" else 18889
+
+
+def configured_bridge_port():
+    return int(os.environ.get("AE2CLAUDE_PORT", installed_bridge_port(__file__)))
+
+
+def pin_port_for_bridge(port):
+    return 8925 if port == 18925 else 8891
+
 
 _JSX_ERROR_KEY = "__ae2claude_error__"
-
-
-class _NoBridgeRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(req.full_url, code, "Bridge redirect refused", headers, fp)
 
 
 _LOCAL_HTTP = threading.local()
 
 
 def _local_urlopen(request, timeout):
-    """Loopback only, no proxy discovery, redirects, or request replay."""
     url = urllib.parse.urlsplit(request.full_url)
-    if url.scheme != 'http' or url.hostname != '127.0.0.1':
-        raise ValueError('AE bridge requests must use HTTP loopback')
-    opener = getattr(_LOCAL_HTTP, 'opener', None)
-    if opener is None:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoBridgeRedirect())
-        _LOCAL_HTTP.opener = opener
-    return opener.open(request, timeout=timeout)
+    if url.scheme != "http" or url.hostname != "127.0.0.1" or url.username or url.password:
+        raise ValueError("AE bridge requests must use HTTP loopback")
+    port = url.port or 80
+    conn = getattr(_LOCAL_HTTP, "connection", None)
+    # Dispose of an idle socket before its server-side keep-alive timeout.
+    if conn is None or conn.port != port or time.monotonic() - getattr(_LOCAL_HTTP, "used", 0) > 2:
+        if conn is not None:
+            conn.close()
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        _LOCAL_HTTP.connection = conn
+    conn.timeout = timeout
+    if conn.sock:
+        conn.sock.settimeout(timeout)
+    try:
+        target = urllib.parse.urlunsplit(("", "", url.path or "/", url.query, ""))
+        conn.request(request.get_method(), target, body=request.data, headers=dict(request.header_items()))
+        response = conn.getresponse()
+        _LOCAL_HTTP.used = time.monotonic()
+        if response.status >= 300:
+            raise urllib.error.HTTPError(request.full_url, response.status, response.reason, response.headers, response)
+        return response
+    except BaseException:
+        conn.close()
+        _LOCAL_HTTP.connection = None
+        raise
 
 
 def _read_bridge_response(response):
@@ -72,9 +109,9 @@ def _jsx_json_compat() -> str:
     for path in candidates:
         if path.is_file():
             polyfill = path.read_text(encoding='utf-8')
-            return ('var JSON=this.JSON;'
+            return ('var __ae2g=typeof $!=="undefined"?$.global:this;var JSON=__ae2g.__ae2_json||this.JSON;'
                     'if(!JSON || typeof JSON.stringify!=="function" || typeof JSON.parse!=="function")'
-                    '{JSON={};eval(' + json.dumps(polyfill, ensure_ascii=True) + ');}')
+                    '{JSON={};eval(' + json.dumps(polyfill, ensure_ascii=True) + ');__ae2g.__ae2_json=JSON;}')
     raise RuntimeError('Bundled JSON compatibility script is missing; reinstall AE2Claude')
 
 
@@ -485,7 +522,7 @@ def _layer_names(names, label):
 
 class AEBridge:
     """
-    AE2Claude Bridge v4.5.0 - Agent-native API for After Effects.
+    AE2Claude Bridge v5.0.0 - Agent-native API for After Effects.
 
     Design principles:
     - One method = one AE logical action (no fat methods)
@@ -504,7 +541,7 @@ class AEBridge:
             ae.end_undo()
     """
 
-    def __init__(self, port: int = 18889, timeout: int = 30,
+    def __init__(self, port: Optional[int] = None, timeout: int = 30,
                  auto_dismiss: bool = False, **_ignored):
         """
         Args:
@@ -512,6 +549,7 @@ class AEBridge:
             timeout: HTTP 请求超时秒数
             auto_dismiss: 是否启动 Dialog Dismisser 后台线程
         """
+        port = configured_bridge_port() if port is None else port
         self.port = port
         self.timeout = timeout
         self._base_url = f"http://127.0.0.1:{port}"
@@ -545,7 +583,7 @@ class AEBridge:
                     raise ConnectionError("PyShiftAE health check failed")
                 self.health = data
                 server_version = str(data.get('bridge_version') or '')
-                if server_version and server_version.split('.', 1)[0] != __version__.split('.', 1)[0]:
+                if server_version and not server_version.startswith('4.') and server_version.split('.', 1)[0] != __version__.split('.', 1)[0]:
                     raise ConnectionError(
                         f"AE2Claude major version mismatch: client={__version__}, "
                         f"server={server_version}"
@@ -568,14 +606,14 @@ class AEBridge:
     # ── Core JSX Executor ──────────────────────────────────
 
     @staticmethod
-    def _pin_request(path: str, payload: dict = None, timeout: float = 0.5) -> dict:
+    def _pin_request(path: str, payload: dict = None, timeout: float = 0.5, bridge_port: Optional[int] = None) -> dict:
         data = None
         headers = {}
         if payload is not None:
             data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
             headers['Content-Type'] = 'application/json'
         req = urllib.request.Request(
-            f'http://127.0.0.1:8891{path}', data=data, headers=headers
+            f'http://127.0.0.1:{pin_port_for_bridge(configured_bridge_port() if bridge_port is None else bridge_port)}{path}', data=data, headers=headers
         )
         with _local_urlopen(req, timeout=timeout) as resp:
             return _read_bridge_response(resp)
@@ -588,7 +626,7 @@ class AEBridge:
                 {
                     'request_id': request_id,
                     'timeout_ms': max(1000, min(120000, int(timeout_ms))),
-                },
+                }, bridge_port=self.port,
             )
             return request_id
         except Exception:
@@ -598,7 +636,7 @@ class AEBridge:
         if not request_id:
             return None
         try:
-            status = self._pin_request('/script-dialog-watchdog-status')
+            status = self._pin_request('/script-dialog-watchdog-status', bridge_port=self.port)
         except Exception:
             return None
         return status if status.get('request_id') == request_id else None
@@ -629,9 +667,10 @@ class AEBridge:
         """
         started = time.monotonic()
         server_wraps = getattr(self, 'health', {}).get('features', {}).get('wrapsJsxErrors', False)
-        # Modern bridges catch both parse and runtime errors inside eval. Avoid
-        # a CEP HTTP round trip for every JSX; legacy bridges retain the watchdog.
-        request_id = None if server_wraps else self._arm_script_dialog_watchdog(timeout)
+        # Both paths use structured error wrapping. Do not arm the legacy CEP
+        # auto-dismiss watchdog: it can race desktop inspection and swallow an
+        # unrelated modal. Visible dialogs are handled explicitly after reading.
+        request_id = None
         data = (code if server_wraps else _wrap_jsx_for_structured_errors(code)).encode('utf-8')
         req = urllib.request.Request(
             f'{self._base_url}/jsx',
@@ -953,15 +992,17 @@ return lines.join("\n");
 
     def get_overview(self, layer_limit: int = 40) -> dict:
         """Read a coherent project/active-comp summary in one dispatch; bound layer traversal in AE."""
-        if type(layer_limit) is not int or not 1 <= layer_limit <= 200:
-            raise ValueError('layer_limit must be an integer in 1..200')
+        if type(layer_limit) is not int or not 0 <= layer_limit <= 200:
+            raise ValueError('layer_limit must be an integer in 0..200')
         return json.loads(self.run_jsx(
             '(function(){var p=app.project;var c=p.activeItem;var comp=null;var rows=[];var count=0;'
             'if(c instanceof CompItem){count=c.numLayers;comp={id:c.id,name:c.name,'
-            'width:c.width,height:c.height,fps:1/c.frameDuration,duration:c.duration,numLayers:count};'
+            'width:c.width,height:c.height,fps:1/c.frameDuration,duration:c.duration,numLayers:count,'
+            'time:c.time,workAreaStart:c.workAreaStart,workAreaDuration:c.workAreaDuration};'
             f'for(var i=1;i<=Math.min(count,{layer_limit});i++){{var l=c.layer(i);'
-            'rows.push({id:l.id,index:i,name:l.name,startTime:l.startTime,outPoint:l.outPoint,label:l.label});}}'
-            'return JSON.stringify({ok:true,project:{numItems:p.numItems,file:p.file?p.file.fsName:"unsaved"},'
+            'rows.push({id:l.id,index:i,name:l.name,startTime:l.startTime,outPoint:l.outPoint,label:l.label,selected:l.selected});}}'
+            'return JSON.stringify({ok:true,aeVersion:app.version,project:{numItems:p.numItems,'
+            'file:p.file?p.file.fsName:"unsaved",dirty:typeof p.dirty==="boolean"?p.dirty:null},'
             'comp:comp,layers:rows,layerCount:count,truncated:rows.length<count});})();'
         ))
 
@@ -1684,22 +1725,20 @@ return lines.join("\n");
     def describe_effect(self, match_name: str) -> dict:
         """
         自省指定效果的所有属性。
-        临时添加效果到 probe solid，递归遍历属性树，返回结构化元数据后 undo。
+        从已有实例读取参数；尚未应用的效果返回安装目录元数据。
         """
         match_json = json.dumps(match_name, ensure_ascii=False)
         jsx = (
             '(function(){'
-            'var c=app.project.activeItem;'
-            'if(!c||!(c instanceof CompItem))return JSON.stringify({error:"No active comp"});'
-            'app.beginUndoGroup("__describe__");'
-            'try{'
-            'var solid=c.layers.addSolid([0,0,0],"__describe__",10,10,1);'
-            'var efxG=solid.property("Effects");'
             'var mn=' + match_json + ';'
-            'if(!efxG.canAddProperty(mn)){'
-            'solid.remove();app.endUndoGroup();app.executeCommand(16);'
+            'var eff=null,layers=[],p=app.project;'
+            'for(var i=1;i<=p.numItems&&!eff;i++){var c=p.item(i);if(!(c instanceof CompItem))continue;'
+            'for(var j=1;j<=c.numLayers&&!eff;j++){var group=c.layer(j).property("ADBE Effect Parade");'
+            'if(group)for(var k=1;k<=group.numProperties;k++)if(group.property(k).matchName===mn){eff=group.property(k);break;}}}'
+            'if(!eff){var catalog=app.effects;for(var i=0;i<catalog.length;i++){var e=catalog[i];if(e.matchName===mn)'
+            'return JSON.stringify({matchName:mn,displayName:e.displayName,category:e.category,'
+            'properties:[],parametersAvailable:false,source:"installed-catalog"});}'
             'return JSON.stringify({error:"Effect not available",matchName:mn});}'
-            'var eff=efxG.addProperty(mn);'
             'var VT={};'
             'VT[PropertyValueType.NO_VALUE]="NO_VALUE";'
             'VT[PropertyValueType.ThreeD_SPATIAL]="3D_SPATIAL";'
@@ -1738,13 +1777,7 @@ return lines.join("\n");
             'walk(eff,0);'
             'var result={displayName:eff.name,matchName:eff.matchName,'
             'numProperties:eff.numProperties,properties:props};'
-            'solid.remove();app.endUndoGroup();app.executeCommand(16);'
-            'return JSON.stringify(result);'
-            '}catch(e){'
-            'try{app.endUndoGroup();}catch(x){}'
-            'try{app.executeCommand(16);}catch(x){}'
-            'return JSON.stringify({error:e.toString()});'
-            '}'
+            'result.source="existing-instance";result.parametersAvailable=true;return JSON.stringify(result);'
             '})()'
         )
         r = self.run_jsx(jsx, timeout=60000)
@@ -2591,19 +2624,7 @@ return lines.join("\n");
 
     # ── Layer Styles ───────────────────────────────────────
 
-    def add_layer_style(self, name: str, style: str,
-                         props: Dict[str, Any] = None) -> str:
-        """
-        [EXPERIMENTAL] Enable a Layer Style via AEGP SDK DynamicStreamSuite.
-
-        WARNING: AE scripting support for Layer Styles is limited.
-        Many styles return ERR:not_scriptable. Use at own risk.
-
-        style: drop_shadow/inner_shadow/outer_glow/inner_glow/bevel_emboss/
-               satin/color_overlay/gradient_overlay/pattern_overlay/stroke
-        props: Property dict (key = AE matchName)
-        """
-        style_matchnames = {
+    _STYLE_MATCHNAMES = {
             "drop_shadow": "dropShadow/enabled",
             "inner_shadow": "innerShadow/enabled",
             "outer_glow": "outerGlow/enabled",
@@ -2615,25 +2636,27 @@ return lines.join("\n");
             "pattern_overlay": "patternFill/enabled",
             "stroke": "frameFX/enabled",
         }
-        mn = style_matchnames.get(style)
-        if not mn:
-            raise ValueError(f"Unknown layer style '{style}'. Available: {list(style_matchnames.keys())}")
 
-        # Layer Styles 需要 AEGP SDK DynamicStreamSuite（C++ 链式调用），
-        # 当前架构下从 HTTP 线程调用不稳定（idle hook 死锁风险）。
-        # 需要手动通过 AE 菜单启用：Layer > Layer Styles > ...
-        return ("ERR:not_scriptable — Layer Styles require AE menu: "
-                "Layer > Layer Styles > " + style.replace('_', ' ').title())
+    def add_layer_style(self, name: str, style: str, props: Dict[str, Any] = None) -> str:
+        """Enable an existing AE layer-style stream by stable ID. Parameters use match names."""
+        result=self.enable_layer_style(name,style,True)
+        if result!="ok" or not props:return result
+        group=self._STYLE_MATCHNAMES[style]
+        edits=[{"action":"set","path":["ADBE Layer Styles",group,k],"value":v} for k,v in props.items()]
+        changes=self.property_batch(name,edits)
+        return "ok" if changes.get("ok") else "ERR:"+str(changes)
 
-    def enable_layer_style(self, name: str, style: str,
-                            enabled: bool = True) -> str:
-        """
-        [EXPERIMENTAL] Toggle a Layer Style on/off.
-
-        WARNING: AE's canSetEnabled returns false for most styles.
-        This method may silently fail.
-        """
-        return ("ERR:not_scriptable — Layer Styles require AE menu")
+    def enable_layer_style(self, name: str, style: str, enabled: bool = True) -> str:
+        """Toggle an existing style in the active composition and read its AEGP flag back."""
+        match=self._STYLE_MATCHNAMES.get(style)
+        if match is None:raise ValueError("Unknown layer style "+style)
+        snapshot=self.get_native_snapshot()
+        layers=(snapshot.get("composition") or {}).get("layers",[])
+        hits=[x for x in layers if x["name"]==name]
+        if len(hits)!=1:return "ERR:layer name missing or ambiguous"
+        result=self.set_native_stream_flag(hits[0]["id"],["ADBE Layer Styles",match],"active",enabled,
+                                           comp_id=snapshot["composition"]["id"],dry_run=False)
+        return "ok" if result.get("ok") and result["value"]==enabled else "ERR:"+str(result.get("error","style not applied"))
 
     # ── 3D / Camera / Light ────────────────────────────────
 
@@ -3010,10 +3033,12 @@ return lines.join("\n");
             '  var posProp=pin.property("ADBE FreePin3 PosPin Position");'
             '  if(!posProp)continue;'
             '  var sourcePos=posProp.value;'
+            '  var vertex=null;try{vertex=pin.property("ADBE FreePin3 PosPin Vtx Index").value;}catch(e){}'
             '  var compPos=layer.sourcePointToComp(sourcePos);'
             '  out.push({'
             '    index:i,'
             '    name:pin.name,'
+            '    vertex_index:vertex,'
             '    source_position:[sourcePos[0],sourcePos[1]],'
             '    comp_position:[compPos[0],compPos[1]],'
             '    rotation:pin.property("ADBE FreePin3 PosPin Rotation").value,'
@@ -3025,6 +3050,7 @@ return lines.join("\n");
             '  layer_name:layer.name,'
             '  effect_index:info.fxIndex,'
             f'  mesh_index:{max(1, int(mesh_index))},'
+            '  comp_id:comp.id,layer_id:layer.id,time:comp.time,'
             '  pin_count:out.length,'
             '  pins:out'
             '});'
@@ -3824,6 +3850,199 @@ return lines.join("\n");
         add_result["target_layer_name"] = index_to_name.get(target_index) or target_name
         return add_result
 
+    def _branch_alpha(self, ctx):
+        import base64
+        import zlib
+        import numpy as np
+
+        code = (
+            'import base64, hashlib, json, zlib\n'
+            f'px=app.project.activeItem.renderFramePixels({ctx["time"]!r})\n'
+            'a=px[:,:,3]\n'
+            'ys=a.any(axis=1).nonzero()[0]; xs=a.any(axis=0).nonzero()[0]\n'
+            'x,y=(int(xs[0]),int(ys[0])) if xs.size else (0,0)\n'
+            'a=a[y:int(ys[-1])+1,x:int(xs[-1])+1] if xs.size else a[:0,:0]\n'
+            '_result=json.dumps(dict(origin=[x,y],shape=list(a.shape),'
+            'digest=hashlib.sha256(px.tobytes()).hexdigest(),'
+            'data=base64.b64encode(zlib.compress(a.tobytes(),1)).decode("ascii")))\n'
+        )
+        data = self._isolated_puppet_render(ctx["layer_index"], code, ctx)
+        if data.get("error"):
+            raise RuntimeError(data["error"])
+        alpha = np.frombuffer(zlib.decompress(base64.b64decode(data["data"])), dtype=np.uint8)
+        return alpha.reshape(data["shape"]), data["origin"], data["digest"]
+
+    def _make_puppet_carrier(self, ctx):
+        """Keep the original vector editable and give Puppet just the mask outline."""
+        result = json.loads(self.run_jsx(
+            '(function(){var c=app.project.activeItem,l=app.project.layerByID('+str(ctx["layer_id"])+');'
+            f'if(!l||!c||c.id!={ctx["comp_id"]}||l.containingComp.id!=c.id||Math.abs(c.time-{ctx["time"]})>c.frameDuration*1e-6)'
+            'return JSON.stringify({error:"target_changed"});'
+            'if(l.parent||l.isTrackMatte||l.hasTrackMatte||l.adjustmentLayer||l.blendingMode!=BlendingMode.NORMAL)'
+            'return JSON.stringify({error:"prepare_isolated_working_precomp"});'
+            'if(l.property("ADBE Effect Parade").property("ADBE FreePin3"))return JSON.stringify({error:"existing_mesh_on_vector"});'
+            'var tr=l.property("ADBE Transform Group");for(var i=1;i<=tr.numProperties;i++)'
+            'if(tr.property(i).isTimeVarying)return JSON.stringify({error:"prepare_isolated_working_precomp"});'
+            'var copy=null,inner=null,carrier=null,wasSolo=l.solo;app.beginUndoGroup("Prepare puppet mask carrier");'
+            'try{copy=l.duplicate();copy.name=l.name+" - Puppet artwork";var ix=copy.index;'
+            'inner=c.layers.precompose([ix],copy.name,true);carrier=c.layer(ix);carrier.name=l.name+" [Puppet "+l.id+"]";'
+            'carrier.solo=wasSolo;l.solo=false;l.enabled=false;'
+            'return JSON.stringify({source_layer_id:l.id,source_solo:wasSolo,art_comp_id:inner.id,'
+            'layer_id:carrier.id,layer_index:carrier.index,layer_name:carrier.name});'
+            '}catch(e){l.enabled=true;l.solo=wasSolo;if(carrier)carrier.remove();'
+            'if(inner)inner.remove();else if(copy)copy.remove();throw e;}finally{app.endUndoGroup();}})()'
+        ))
+        return result
+
+    def _discard_puppet_carrier(self, carrier):
+        self.run_jsx(
+            '(function(){var art=app.project.itemByID('+str(carrier["art_comp_id"])+'),'
+            'l=app.project.layerByID('+str(carrier["layer_id"])+'),'
+            'original=app.project.layerByID('+str(carrier["source_layer_id"])+');'
+            'if(!l||!art||!original||!l.source||l.source.id!=art.id||original.containingComp.id!=l.containingComp.id)'
+            'throw Error("carrier_changed");original.enabled=true;original.solo='+json.dumps(carrier["source_solo"])+';'
+            'l.remove();if(!art.usedIn.length)art.remove();return "ok";})()'
+        )
+
+
+    def _protect_puppet_islands(self, ctx, polygon, digest):
+        """Create one enclosing mask before the first mesh. Verify isolated RGBA."""
+        name = "AE2Claude - Puppet Envelope"
+        guard = (f'var c=app.project.itemByID({ctx["comp_id"]});var l=app.project.layerByID({ctx["layer_id"]});'
+                 'if(!c||!l||l.containingComp.id!=c.id)throw Error("target_changed");'
+                 'var masks=l.property("ADBE Mask Parade");')
+        result = json.loads(self.run_jsx(
+            '(function(){'+guard+
+            f'if(app.project.activeItem!==c||Math.abs(c.time-{ctx["time"]})>c.frameDuration*1e-6)'
+            'throw Error("target_changed");'
+            f'var name={json.dumps(name)}, pts={json.dumps(polygon)},vs=[],zero=[];'
+            'for(var i=0;i<pts.length;i++){vs.push(l.compPointToSource(pts[i]));zero.push([0,0]);}'
+            'var old=masks.property(name);if(old){var shape=old.property("ADBE Mask Shape").value;'
+            'var same=shape.closed&&shape.vertices.length==vs.length&&!old.locked&&!old.inverted;'
+            'for(var k=0;same&&k<vs.length;k++)same=Math.abs(vs[k][0]-shape.vertices[k][0])<.01&&Math.abs(vs[k][1]-shape.vertices[k][1])<.01;'
+            'return JSON.stringify(same?{created:false,index:old.propertyIndex}:{error:"existing_envelope_differs"});}'
+            'if(l.property("ADBE Effect Parade").property("ADBE FreePin3"))return JSON.stringify({error:"protect_before_creating_mesh"});'
+            'var count=masks.numProperties,m=masks.addProperty("ADBE Mask Atom");'
+            'try{m.name=name;var sh=new Shape();sh.vertices=vs;sh.inTangents=zero;sh.outTangents=zero;sh.closed=true;'
+            'm.property("ADBE Mask Shape").setValue(sh);m.maskMode=count?MaskMode.INTERSECT:MaskMode.ADD;'
+            'm.locked=false;return JSON.stringify({created:true,index:m.propertyIndex});}'
+            'catch(e){m.locked=false;m.remove();throw e;}})()'
+        ))
+        if result.get("created"):
+            try:
+                if self._branch_alpha(ctx)[2] != digest:
+                    raise RuntimeError("protection_mask_changes_art_at_current_frame")
+            except Exception:
+                self.run_jsx('(function(){'+guard+f'var m=masks.property({result["index"]});'
+                             f'if(m&&m.name=={json.dumps(name)}){{m.locked=false;m.remove();}}return "ok";}})()')
+                raise
+        return result
+
+
+    def prepare_puppet_pin_placement(self, layer: Union[str, int],
+                                     points: Optional[List[List[float]]] = None,
+                                     pin_count: int = 3, alpha_threshold: int = 8,
+                                     edge_inset: float = 0, band_expand: float = 1.0,
+                                     root_mode: str = "wide_to_narrow", sampling: str = "auto",
+                                     root_hint: Optional[List[float]] = None, max_gap: Optional[float] = None,
+                                     preview_only: bool = False) -> Dict[str, Any]:
+        """Arm the Position Pin tool on a 2D layer at the current frame for CUA.
+        Supply comp-space anchors or let the rendered alpha silhouette suggest them.
+        Returns a placement plan. Confirm real additions with list_puppet_pins.
+        """
+        import math
+
+        if root_mode not in {"wide_to_narrow", "narrow_to_wide", "forward", "reverse"}:
+            raise ValueError("invalid root_mode")
+        if sampling not in {"auto", "adaptive", "sections"}:
+            raise ValueError("sampling must be auto, adaptive or sections")
+        if max_gap is not None and (not math.isfinite(max_gap) or max_gap < 0):
+            raise ValueError("max_gap must be nonnegative and finite")
+        if points is not None:
+            if not points or any(not isinstance(p, (list, tuple)) or len(p) != 2
+                                 or any(isinstance(x, bool) or not isinstance(x, (int, float))
+                                        or not math.isfinite(x) for x in p) for p in points):
+                raise ValueError("points must be a non-empty list of finite comp coordinates")
+
+        ctx = json.loads(self.run_jsx(
+            '(function(){var c=app.project.activeItem;'
+            'if(!(c instanceof CompItem))return JSON.stringify({error:"no_active_comp"});'
+            f'var ref={json.dumps(layer)};'
+            'if(typeof ref=="number"&&(ref<1||ref>c.numLayers))return JSON.stringify({error:"no_layer"});'
+            'var l=c.layer(ref);if(!l)return JSON.stringify({error:"no_layer"});'
+            'if(typeof l.compPointToSource!="function"||l.threeDLayer||!l.hasVideo||l.locked||!l.activeAtTime(c.time))'
+            'return JSON.stringify({error:"requires_active_unlocked_2d_layer"});'
+            'return JSON.stringify({comp_id:c.id,layer_id:l.id,layer_index:l.index,layer_name:l.name,'
+            'layer_kind:l.matchName,time:c.time,width:c.width,height:c.height,pixel_aspect:c.pixelAspect});})()'
+        ))
+        if ctx.get("error"):
+            return ctx
+        details = {}
+        adaptive = sampling == "adaptive" or (sampling == "auto" and root_mode == "wide_to_narrow"
+                                               and edge_inset == 0 and band_expand == 1.0)
+        if points is None and adaptive:
+            from ae2claude_mcp.puppet_branches import plan_branches
+
+            alpha, origin, digest = self._branch_alpha(ctx)
+            tree = plan_branches(alpha, origin, pin_count, root_hint, max_gap, alpha_threshold)
+            if tree.get("error"):
+                return {**ctx, **tree}
+            points = [node["comp_position"] for node in tree["pins"]]
+            details["tree"] = tree
+            if preview_only:
+                return {**ctx, **details, "comp_points": points, "status": "plan_only"}
+            if tree["protection_polygon"]:
+                carrier = None
+                if ctx["layer_kind"] in {"ADBE Vector Layer", "ADBE Text Layer"}:
+                    carrier = self._make_puppet_carrier(ctx)
+                    if carrier.get("error"):
+                        return {**ctx, **carrier}
+                    ctx = {**ctx, **carrier, "layer_kind": "ADBE AV Layer"}
+                try:
+                    if carrier and self._branch_alpha(ctx)[2] != digest:
+                        raise RuntimeError("working_precomp_changes_current_frame")
+                    mask = self._protect_puppet_islands(ctx, tree["protection_polygon"], digest)
+                    if mask.get("error"):
+                        if carrier:
+                            self._discard_puppet_carrier(carrier)
+                        return mask
+                    details["protection_mask"] = mask
+                except Exception:
+                    if carrier:
+                        self._discard_puppet_carrier(carrier)
+                    raise
+        elif points is None:
+            outline = self._detect_puppet_pin_targets(
+                ctx["layer_index"], pin_count, ctx["time"], alpha_threshold,
+                edge_inset, band_expand, root_mode,
+            )
+            if outline.get("error"):
+                return outline
+            points = [p["comp_position"] for p in outline["points"]]
+        if len({tuple(p) for p in points}) != len(points):
+            return {"error": "overlapping_targets", "comp_points": points}
+        if any(not (0 <= x < ctx["width"] and 0 <= y < ctx["height"]) for x, y in points):
+            return {"error": "point_outside_comp"}
+        if preview_only:
+            return {**ctx, **details, "comp_points": points, "status": "plan_only"}
+        prepared = json.loads(self.run_jsx(
+            '(function(){var c=app.project.activeItem;'
+            f'if(!c||c.id!={ctx["comp_id"]}||Math.abs(c.time-{ctx["time"]})>c.frameDuration*1e-6||c.numLayers<{ctx["layer_index"]})'
+            'return JSON.stringify({error:"target_changed"});'
+            f'var l=c.layer({ctx["layer_index"]});if(l.id!={ctx["layer_id"]})'
+            'return JSON.stringify({error:"target_changed"});'
+            f'var p={json.dumps(points, allow_nan=False)},src=[];'
+            'for(var j=0;j<p.length;j++)src.push(l.compPointToSource(p[j]));'
+            'var viewer=c.openInViewer();viewer.setActive();'
+            'var selected=c.selectedLayers;for(var i=0;i<selected.length;i++)selected[i].selected=false;'
+            'l.selected=true;app.project.toolType=ToolType.Tool_Pin;'
+            'return JSON.stringify({source_points:src,zoom:viewer.views[viewer.activeViewIndex].options.zoom});})()'
+        ))
+        if prepared.get("error"):
+            return prepared
+        return {**ctx, **prepared, **details, "comp_points": points, "status": "ready_for_viewer_clicks"}
+
+
     def auto_place_puppet_pins(self, layer: Union[str, int],
                                pin_count: int = 3,
                                time: float = -1,
@@ -4107,6 +4326,35 @@ return lines.join("\n");
 
     def _analyze_layer_pixels(self, layer_index: int, tolerance: int = 5,
                               time: float = -1, max_dimension: int = 32) -> Dict[str, Any]:
+        if "render_frames" in getattr(self,"health",{}).get("features",{}).get("nativeOperations",[]):
+            import base64
+            import zlib
+            import numpy as np
+            info=json.loads(self.run_jsx("""(function(i){var c=app.project.activeItem;
+                if(!(c instanceof CompItem)||i<1||i>c.numLayers)return "null";
+                var l=c.layer(i),g=l.property("ADBE Transform Group"),s=l.source;
+                if(!s||!(s instanceof FootageItem)||!(s.mainSource instanceof SolidSource)||!l.enabled||l.parent||l.threeDLayer||
+                   l.adjustmentLayer||l.hasTrackMatte||l.blendingMode!==BlendingMode.NORMAL||l.motionBlur||
+                   l.property("ADBE Mask Parade").numProperties||l.property("ADBE Effect Parade").numProperties||
+                   g.property("ADBE Opacity").numKeys||g.property("ADBE Opacity").expressionEnabled||g.property("ADBE Opacity").value!==100)
+                    return "null";
+                var t=%s<0?c.time:%s;if(t<l.inPoint||t>=l.outPoint)return "null";
+                var ps=["ADBE Anchor Point","ADBE Position","ADBE Scale","ADBE Rotate Z"];
+                for(var j=0;j<ps.length;j++){var p=g.property(ps[j]);if(p.isTimeVarying||(p.isSeparationLeader&&p.dimensionsSeparated))return "null";}
+                var a=l.sourcePointToComp([0,0]),b=l.sourcePointToComp([s.width,s.height]),r=g.property("ADBE Rotate Z").value;
+                if(r!==0||s.width!==c.width||s.height!==c.height||Math.abs(a[0])+Math.abs(a[1])+Math.abs(b[0]-c.width)+Math.abs(b[1]-c.height)>.001)return "null";
+                return JSON.stringify([c.id,l.id,t,c.width,c.height]);})(%s)"""%(float(time),float(time),int(layer_index))))
+            if info:
+                cid,lid,t,w,h=info
+                factor=min(16,max(1,(max(w,h)+max_dimension-1)//max(1,max_dimension)))
+                raw=self._native_request("render_frames",dict(comp_id=cid,layer_id=lid,times=[t],downsample=factor))
+                if not raw.get("ok"):raise RuntimeError(raw.get("error","layer analysis failed"))
+                frame=raw["frames"][0]
+                px=np.frombuffer(zlib.decompress(base64.b64decode(frame["rgbaZlib"])),dtype=np.uint8).reshape(frame["height"],frame["width"],4)
+                center=px[px.shape[0]//2,px.shape[1]//2].astype(int)
+                if center[3]==255 and np.all(px==center):
+                    return dict(uniform=True,rgba=center.tolist(),center_rgba=center.tolist(),avg_rgba=center.tolist(),alpha_min=255,
+                                alpha_max=255,width=frame["width"],height=frame["height"],video_active=True,backend="native-layer")
         setup_jsx = (
             '(function(){'
             'var comp=app.project.activeItem;'
@@ -4117,7 +4365,7 @@ return lines.join("\n");
             'for(var i=1;i<=comp.numLayers;i++){'
             '  var l=comp.layer(i);'
             '  var enabled=!!l.enabled;'
-            '  solos.push(enabled ? !!l.solo : null);'
+            '  solos.push({id:l.id,solo:enabled ? !!l.solo : null});'
             '  if(enabled){'
             '    if(i===target){'
             '      l.solo=true;'
@@ -4126,7 +4374,7 @@ return lines.join("\n");
             '    }'
             '  }'
             '}'
-            'return JSON.stringify({solo:solos,videoActive:!!comp.layer(target).enabled});'
+            'return JSON.stringify({compId:comp.id,solo:solos,videoActive:!!comp.layer(target).enabled});'
             '})()'
         )
         setup = json.loads(self.run_jsx(setup_jsx, timeout=30000))
@@ -4176,19 +4424,14 @@ return lines.join("\n");
         finally:
             restore_jsx = (
                 '(function(){'
-                'var comp=app.project.activeItem;'
-                'if(!comp||!(comp instanceof CompItem))return"no_comp";'
-                f'var solos={json.dumps(setup.get("solo", []))};'
-                'for(var i=1;i<=comp.numLayers&&i<=solos.length;i++){'
-                '  if(solos[i-1]!==null){comp.layer(i).solo=!!solos[i-1];}'
-                '}'
-                'return"ok";'
-                '})()'
+                f'var comp=app.project.itemByID({int(setup["compId"])});'
+                'if(!(comp instanceof CompItem))return "missing_comp";'
+                f'var states={json.dumps(setup.get("solo", []))};'
+                'for(var i=0;i<states.length;i++){var s=states[i],l=app.project.layerByID(s.id);'
+                'if(l&&l.containingComp.id===comp.id&&s.solo!==null&&l.solo!==s.solo)l.solo=s.solo;}return "ok";})()'
             )
-            try:
-                self.run_jsx(restore_jsx, timeout=30000)
-            except Exception:
-                pass
+            if self.run_jsx(restore_jsx,timeout=30000)!="ok":
+                raise RuntimeError("Could not restore the analyzed composition")
 
         pixel_info["video_active"] = bool(setup.get("videoActive"))
         return pixel_info
@@ -4224,30 +4467,6 @@ return lines.join("\n");
                                    band_expand: float,
                                    root_mode: str) -> Dict[str, Any]:
         """Detect cross-section centers from the rendered alpha silhouette."""
-        setup_jsx = (
-            '(function(){'
-            'var comp=app.project.activeItem;'
-            'if(!comp||!(comp instanceof CompItem))return JSON.stringify({error:"no_comp"});'
-            f'var target={int(layer_index)};'
-            'if(target<1||target>comp.numLayers)return JSON.stringify({error:"no_layer"});'
-            'var states=[];'
-            'for(var i=1;i<=comp.numLayers;i++){'
-            '  var l=comp.layer(i);'
-            '  states.push({enabled:!!l.enabled,solo:!!l.solo});'
-            '  if(i===target){'
-            '    l.enabled=true;'
-            '    l.solo=true;'
-            '  }else if(l.solo){'
-            '    l.solo=false;'
-            '  }'
-            '}'
-            'return JSON.stringify({states:states});'
-            '})()'
-        )
-        setup = json.loads(self.run_jsx(setup_jsx, timeout=30000))
-        if setup.get("error"):
-            return {"error": f"ERR:{setup['error']}"}
-
         py_code = (
             'import json\n'
             'import math\n'
@@ -4320,8 +4539,29 @@ return lines.join("\n");
             '    targets=[start + step*i for i in range(pin_count)]\n'
             'total_span=max(1.0, u_max-u_min)\n'
             'band=max(2.0, (total_span/max(6.0, pin_count*4.0))*band_expand)\n'
+            'import importlib.util, sys\n'
+            f'_native_path={_puppet_extension_path()!r}\n'
+            '_solver=None\n'
+            'if _native_path:\n'
+            '    try:\n'
+            '        _mod=sys.modules.get("_puppet_sections")\n'
+            '        if _mod is None or _mod.__file__ != _native_path:\n'
+            '            _spec=importlib.util.spec_from_file_location("_puppet_sections",_native_path)\n'
+            '            _mod=importlib.util.module_from_spec(_spec)\n'
+            '            _spec.loader.exec_module(_mod)\n'
+            '            sys.modules["_puppet_sections"]=_mod\n'
+            '        _solver=_mod.sections\n'
+            '    except (ImportError,OSError,AttributeError):\n'
+            '        pass\n'
+            'indices=_solver(proj_u,proj_v,targets,band) if _solver else None\n'
             'points=[]\n'
-            'for target in targets:\n'
+            'for row,target in enumerate(targets):\n'
+            '    if indices is not None:\n'
+            '        c,l,r=indices[row]\n'
+            '        points.append(dict(comp_position=[int(xs[c]),int(ys[c])],\n'
+            '            left_edge=[int(xs[l]),int(ys[l])],right_edge=[int(xs[r]),int(ys[r])],\n'
+            '            width=round(float(proj_v[r])-float(proj_v[l]),2),axis_u=round(float(target),3)))\n'
+            '        continue\n'
             '    band_mask=abs(proj_u-target) <= band\n'
             '    if int(band_mask.sum()) == 0:\n'
             '        nearest=int(abs(proj_u-target).argmin())\n'
@@ -4383,26 +4623,52 @@ return lines.join("\n");
             '    "points":points'
             '})\n'
         )
+        return self._isolated_puppet_render(layer_index, py_code)
+
+    def _isolated_puppet_render(self, layer_index, py_code, ctx=None):
+        setup_jsx = (
+            '(function(){'
+            'var comp=app.project.activeItem;'
+            'if(!comp||!(comp instanceof CompItem))return JSON.stringify({error:"no_comp"});'
+            f'var target={int(layer_index)};'
+            'if(target<1||target>comp.numLayers)return JSON.stringify({error:"no_layer"});'
+            + (f'if(comp.id!={ctx["comp_id"]}||comp.layer(target).id!={ctx["layer_id"]})return JSON.stringify({{error:"target_changed"}});' if ctx else '')
+            + 'var states=[];'
+            'for(var i=1;i<=comp.numLayers;i++){'
+            '  var l=comp.layer(i);'
+            '  states.push({id:l.id,enabled:!!l.enabled,solo:!!l.solo});'
+            '  if(i===target){'
+            '    l.enabled=true;'
+            '    l.solo=true;'
+            '  }else if(l.solo){'
+            '    l.solo=false;'
+            '  }'
+            '}'
+            'return JSON.stringify({comp_id:comp.id,states:states});'
+            '})()'
+        )
+        setup = json.loads(self.run_jsx(setup_jsx, timeout=30000))
+        if setup.get("error"):
+            return {"error": f"ERR:{setup['error']}"}
+
         try:
             outline = json.loads(self._run_py(py_code, timeout=180))
         finally:
             restore_jsx = (
                 '(function(){'
-                'var comp=app.project.activeItem;'
+                f'var comp=app.project.itemByID({int(setup.get("comp_id", 0))});'
                 'if(!comp||!(comp instanceof CompItem))return"no_comp";'
                 f'var states={json.dumps(setup.get("states", []))};'
-                'for(var i=1;i<=comp.numLayers&&i<=states.length;i++){'
-                '  var state=states[i-1];'
-                '  try{comp.layer(i).enabled=!!state.enabled;}catch(e){}'
-                '  try{comp.layer(i).solo=!!state.solo;}catch(e){}'
+                'var saved={};for(var i=0;i<states.length;i++)saved[states[i].id]=states[i];'
+                'for(var j=1;j<=comp.numLayers;j++){'
+                '  var l=comp.layer(j),state=saved[l.id];if(!state)continue;'
+                '  if(l.solo!==state.solo)l.solo=state.solo;'
+                '  if(l.enabled!==state.enabled)l.enabled=state.enabled;'
                 '}'
                 'return"ok";'
                 '})()'
             )
-            try:
-                self.run_jsx(restore_jsx, timeout=30000)
-            except Exception:
-                pass
+            self.run_jsx(restore_jsx, timeout=30000)
 
         return outline
 
@@ -4415,7 +4681,9 @@ return lines.join("\n");
         req = urllib.request.Request(
             f"{self._base_url}/native",
             data=json.dumps(payload, ensure_ascii=True, allow_nan=False).encode("utf-8"),
-            headers={"Content-Type": "application/json; charset=utf-8"},
+            headers={"Content-Type": "application/json; charset=utf-8",
+                     "X-AE-Timeout-Ms":str(min(600000,max(self.timeout,120)*1000)),
+                     "X-AE-Wait-If-Busy-Ms":"300" if not operation.startswith("set_") and operation!="property_batch" else "0"},
         )
         try:
             with _local_urlopen(req, timeout=max(self.timeout, 120)) as response:
@@ -4453,6 +4721,59 @@ return lines.join("\n");
         """Read main/proxy paths and AE missing flags through the SDK; project-item pagination, no disk scan."""
         return self._native_request('footage_inventory', {'offset': offset, 'max_items': max_items,
                                     'include_proxy': include_proxy})
+
+    def get_view_session(self) -> dict:
+        """Capture the active comp, time, tool, layer selection, enabled and solo states."""
+        return json.loads(self.run_jsx("""(function(){var p=app.project,c=p.activeItem,rows=[];
+            if(!(c instanceof CompItem))throw Error("no active comp");
+            for(var i=1;i<=c.numLayers;i++){var l=c.layer(i);rows.push([l.id,l.selected,l.enabled,l.solo]);}
+            return JSON.stringify({project:p.file?p.file.fsName:null,rootId:p.rootFolder.id,compId:c.id,
+                time:c.time,tool:Number(app.toolType),layers:rows});})()"""))
+
+    def restore_view_session(self, state: dict) -> dict:
+        """Restore a captured session by stable IDs and skip layers no longer in the comp."""
+        payload=json.dumps(state,ensure_ascii=True,allow_nan=False)
+        return json.loads(self.run_jsx("""(function(q){var p=app.project,c=p.itemByID(q.compId),n=0;
+            if((p.file?p.file.fsName:null)!==q.project||p.rootFolder.id!==q.rootId||!(c instanceof CompItem))throw Error("session project changed");
+            if(!p.activeItem||p.activeItem.id!==c.id)c.openInViewer();
+            for(var i=0;i<q.layers.length;i++){var r=q.layers[i],l=p.layerByID(r[0]);if(!l||l.containingComp.id!==c.id)continue;
+                if(l.enabled!==r[2])l.enabled=r[2];if(l.solo!==r[3])l.solo=r[3];if(l.selected!==r[1])l.selected=r[1];n++;}
+            if(c.time!==q.time)c.time=q.time;if(Number(app.toolType)!==q.tool)app.toolType=q.tool;
+            return JSON.stringify({ok:true,restored:n,compId:c.id});})(%s)"""%payload))
+
+    def get_host_events(self, after: int = 0) -> dict:
+        """Read bounded host command and render callbacks even while the AE dispatcher is busy."""
+        if type(after) is not int or after<0:raise ValueError("invalid event cursor")
+        req=urllib.request.Request(f"{self._base_url}/events?after={after}")
+        with _local_urlopen(req,timeout=5) as response:return _read_bridge_response(response)
+
+    def set_native_stream_flag(self, layer_id: int, path: list, flag: str, value: bool,
+                               comp_id: int = 0, dry_run: bool = True) -> dict:
+        """Inspect or change the active eyeball or hidden flag on an existing property group."""
+        return self._native_request("set_stream_flag",dict(comp_id=comp_id,layer_id=layer_id,path=path,flag=flag,value=value,dry_run=dry_run))
+
+    def get_text_outlines(self, layer_id: int, comp_id: int = 0, time: float = 0) -> dict:
+        """Read glyph contours as layer-space vertices, incoming and outgoing tangents."""
+        return self._native_request("text_outlines",dict(layer_id=layer_id,comp_id=comp_id,time=time))
+
+    def get_audio_envelope(self, duration: float, start: float = 0, comp_id: int = 0, window_ms: int = 40) -> dict:
+        """Read mono RMS loudness and estimate onset candidates on the composition timeline."""
+        result=self._native_request("audio_envelope",dict(duration=duration,start=start,comp_id=comp_id,window_ms=window_ms))
+        if result.get("ok"):
+            from statistics import median
+            values=result["rms"]
+            hits=[]
+            for i in range(1,len(values)-1):
+                floor=median(values[max(0,i-max(3,400//window_ms)):i])
+                if values[i]>.015 and values[i]>max(1.5*floor,values[i-1]) and values[i]>=values[i+1]:
+                    t=start+i*window_ms/1000
+                    if not hits or t-hits[-1]>=.12:hits.append(t)
+            result["onsetCandidates"]=hits
+        return result
+
+    def get_native_keyframes_batch(self, targets: list, comp_id: int = 0, max_keys: int = 1000) -> dict:
+        """Read numeric keys, ease and tangents of multiple stable layer/property targets."""
+        return self._native_request("get_keyframes_batch",dict(targets=targets,comp_id=comp_id,max_keys=max_keys))
 
     def get_native_keyframes(self, layer_id: int, path: List[Union[str, int]], comp_id: int = 0,
                              start_index: int = 0, max_keys: int = 1000) -> dict:

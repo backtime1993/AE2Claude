@@ -131,6 +131,7 @@ def create_checkpoint(
     ae: AEBridge,
     label: str = "MCP checkpoint",
     *,
+    save_current_aep: bool = False,
     store: CheckpointStore | None = None,
 ) -> dict[str, Any]:
     store = store or CheckpointStore()
@@ -146,7 +147,9 @@ def create_checkpoint(
     if (app.project.file === null) {{
         return JSON.stringify({{ok:true,skipped:true,reason:"unsaved_project"}});
     }}
-    try {{ app.project.save(); }}
+    if(app.project.file.fsName!==new File({json.dumps(source_path)}).fsName)return JSON.stringify({{ok:false,error:"project_changed"}});
+    var dirty=app.project.dirty;
+    try {{ if(dirty && {json.dumps(save_current_aep)})app.project.save(); }}
     catch (err) {{ return JSON.stringify({{ok:false,error:"save_failed: " + String(err)}}); }}
     var source = app.project.file;
     var destination = new File({destination_json});
@@ -156,7 +159,7 @@ def create_checkpoint(
     var comp = app.project.activeItem;
     return JSON.stringify({{
         ok:true,sourceProjectPath:source.fsName,savedTo:destination.fsName,
-        sizeBytes:destination.length,
+        sizeBytes:destination.length,includesUnsavedEdits:!dirty||{json.dumps(save_current_aep)},
         activeCompId:(comp && comp instanceof CompItem) ? String(comp.id) : null,
         currentTime:(comp && comp instanceof CompItem) ? comp.time : 0
     }});
@@ -175,6 +178,7 @@ def create_checkpoint(
         checkpoint_id,
         {
             "label": label[:200],
+            "includesUnsavedEdits":result.get("includesUnsavedEdits", True),
             "activeCompId": result.get("activeCompId"),
             "currentTime": result.get("currentTime", 0),
             "sizeBytes": destination.stat().st_size,
@@ -213,6 +217,8 @@ def revert_checkpoint(
     if source_path is None:
         raise RuntimeError("Cannot revert an unsaved project")
     checkpoint = store.lookup(source_path, checkpoint_id)
+    meta_file=store.meta_path(source_path, checkpoint_id)
+    saved_view=json.loads(meta_file.read_text("utf8")) if meta_file.is_file() else {}
 
     source = Path(source_path)
     staged = source.parent / f".{source.name}.ae2claude-{store.make_id()}.tmp"
@@ -220,7 +226,7 @@ def revert_checkpoint(
         # Retention pruning during recovery creation may remove the requested
         # snapshot. Preserve it before saving or closing the current project.
         shutil.copy2(checkpoint, staged)
-        recovery = create_checkpoint(ae, f"Before revert to {checkpoint_id}", store=store)
+        recovery = create_checkpoint(ae, f"Before revert to {checkpoint_id}", store=store, save_current_aep=True)
         if recovery.get("skipped"):
             raise RuntimeError("Project changed before recovery checkpoint was created")
         close_result = json.loads(
@@ -244,6 +250,8 @@ def revert_checkpoint(
 (function () {{
     try {{
         app.open(new File({json.dumps(str(source), ensure_ascii=False)}));
+        var id={json.dumps(saved_view.get("activeCompId"))},t={json.dumps(saved_view.get("currentTime",0))};
+        if(id){{var c=app.project.itemByID(Number(id));if(c instanceof CompItem){{c.openInViewer();c.time=Math.min(c.duration,Math.max(0,t));}}}}
         return JSON.stringify({{ok:true,path:app.project.file.fsName}});
     }} catch (err) {{
         return JSON.stringify({{ok:false,error:String(err)}});

@@ -33,7 +33,7 @@ class FrameReviewTests(unittest.TestCase):
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
     def capture(self, frames):
-        with patch.object(review, "render_preview", side_effect=frames):
+        with patch.object(review, "batch_preview", return_value=frames):
             return review.capture_frames(Mock(), times=[f["time"] for f in frames])
 
     def test_range_validation(self):
@@ -47,6 +47,7 @@ class FrameReviewTests(unittest.TestCase):
         frames = [self.frame(Image.new('RGB', (160, 90), color), i)
                   for i, color in enumerate(['red', 'green', 'blue'])]
         result = self.capture(frames)
+        self.assertIn(result["grid"]["pngEncoder"], {"rust", "pillow"})
         with Image.open(result['grid']['path']) as grid:
             self.assertLessEqual(max(grid.size), 1600)
             for cell, color in zip(result['grid']['cells'], [(255, 0, 0), (0, 128, 0), (0, 0, 255)]):
@@ -60,6 +61,7 @@ class FrameReviewTests(unittest.TestCase):
         result = self.capture([self.frame(left), self.frame(right, 1)])
         cid = result['captureId']
         diff = review.compare_frames(cid, 0, cid, 1, 8)
+        self.assertEqual(diff['diff']['pngEncoder'], diff['sideBySide']['pngEncoder'])
         self.assertEqual(diff['changedPixels'], 1)
         self.assertEqual(diff['changedRatio'], .01)
         self.assertEqual(diff['bbox'], (3, 4, 4, 5))
@@ -118,10 +120,10 @@ class FrameReviewTests(unittest.TestCase):
 
     def test_kill_switch_between_frames_prevents_further_capture(self):
         frame = self.frame(Image.new('RGB', (10, 10)))
-        def first_frame(*args, **kwargs):
+        def dispatched(*args, **kwargs):
             (self.root / 'disabled').touch()
-            return frame
-        with patch.object(review, 'render_preview', side_effect=first_frame) as render:
+            return [frame]*3
+        with patch.object(review, 'batch_preview', side_effect=dispatched) as render:
             with self.assertRaises(PermissionError):
                 review.capture_frames(Mock(), times=[0, 1, 2])
         self.assertEqual(render.call_count, 1)

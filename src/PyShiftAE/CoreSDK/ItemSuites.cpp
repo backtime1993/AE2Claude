@@ -308,7 +308,7 @@ Result<float> GetItemDuration(Result<AEGP_ItemH> itemH) {
 		throw A_Err_STRUCT; // throw an error if item is null
 	}
 	err = suites.ItemSuite9()->AEGP_GetItemDuration(item, &duration);
-		float durationInSeconds = duration.value / duration.scale;
+		float durationInSeconds = (!err && duration.scale ? static_cast<double>(duration.value) / duration.scale : 0.0);
 		Result<float> result(durationInSeconds, err);
 		return result;
 	
@@ -323,7 +323,7 @@ Result<float> GetItemCurrentTime(Result<AEGP_ItemH> itemH) {
 		throw A_Err_STRUCT; // throw an error if item is null
 	}
 	err = suites.ItemSuite9()->AEGP_GetItemCurrentTime(item, &currTime);
-		A_FpLong currTimeInSeconds = currTime.value / currTime.scale;
+		A_FpLong currTimeInSeconds = (!err && currTime.scale ? static_cast<double>(currTime.value) / currTime.scale : 0.0);
 		float currTimeH = static_cast<float>(currTimeInSeconds);
 		Result<float> result(currTimeH, err);
 		return result;

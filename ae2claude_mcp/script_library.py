@@ -48,6 +48,7 @@ def _database():
             created REAL NOT NULL, updated REAL NOT NULL,
             capture_count INTEGER NOT NULL DEFAULT 1, use_count INTEGER NOT NULL DEFAULT 0,
             last_used REAL, verified INTEGER NOT NULL DEFAULT 0)""")
+        db.execute("CREATE TABLE IF NOT EXISTS recipe_params (id TEXT PRIMARY KEY,schema_json TEXT NOT NULL)")
         with db:
             db.execute("DELETE FROM scripts WHERE status='candidate' AND updated < ?", (time.time() - CANDIDATE_TTL,))
         yield db
@@ -140,7 +141,7 @@ def search(query: str = "", status: str = "saved", limit: int = 50) -> dict[str,
         rows = db.execute("SELECT * FROM scripts ORDER BY updated DESC").fetchall()
     words = query.casefold().split()
     matches = [r for r in rows if (status == "all" or r["status"] == status) and
-               all(w in (r["name"] + " " + r["description"] + " " + r["tags"]).casefold() for w in words)]
+               all(w in (r["name"] + " " + r["description"] + " " + r["tags"] + " " + r["code"]).casefold() for w in words)]
     return {"ok": True, "total": len(matches), "scripts": [_summary(r) for r in matches[:limit]]}
 
 
@@ -179,3 +180,36 @@ def archive(artifact_id: str) -> dict[str, Any]:
     with _database() as db, db:
         db.execute("UPDATE scripts SET status='archived',updated=? WHERE id=?", (time.time(), artifact_id))
     return {"ok": True, "artifactId": artifact_id, "status": "archived"}
+
+
+def recipe_parameters(artifact_id, schema=None):
+    get_script(artifact_id,include_code=False)
+    with _database() as db, db:
+        if schema is not None:
+            if not isinstance(schema,dict) or len(schema)>32:raise ValueError("up to 32 typed parameters")
+            for key,spec in schema.items():
+                if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}",key) or not isinstance(spec,dict) or set(spec)-{"type","default"}:
+                    raise ValueError("invalid parameter definition")
+                _parameter(spec,spec.get("default"),"default" in spec)
+            db.execute("INSERT OR REPLACE INTO recipe_params VALUES (?,?)",(artifact_id,json.dumps(schema,allow_nan=False)))
+        row=db.execute("SELECT schema_json FROM recipe_params WHERE id=?",(artifact_id,)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+
+def _parameter(spec,value,provided=True):
+    types={"number":(int,float),"integer":(int,),"boolean":(bool,),"string":(str,)}
+    if spec.get("type") not in types or provided and type(value) not in types[spec["type"]]:
+        raise ValueError("invalid recipe parameter type")
+    return value
+
+
+def bind_recipe(record,arguments):
+    schema=recipe_parameters(record["artifactId"])
+    if not schema and not arguments:return record["code"]
+    supplied=arguments or {}
+    if set(supplied)-set(schema):raise ValueError("unknown recipe parameter")
+    values={}
+    for key,spec in schema.items():
+        if key not in supplied and "default" not in spec:raise ValueError("missing recipe parameter: "+key)
+        values[key]=_parameter(spec,supplied.get(key,spec.get("default")))
+    return "var recipeParams="+json.dumps(values,ensure_ascii=True,allow_nan=False)+";\n"+record["code"]

@@ -3,7 +3,7 @@ name: motion-review
 description: Review keyframe interpolation, easing and spatial tangents in a composition; report animation QC hints without changing keys.
 version: "1.0.0"
 requires: [get_keyframe_qc_targets, get_native_keyframes]
-allowed_tools: [get_keyframe_qc_targets, get_native_keyframes, project_info, comp_info, get_selected_layers]
+allowed_tools: [get_keyframe_qc_targets, get_native_keyframes, get_native_keyframes_batch, project_info, comp_info, get_selected_layers]
 read_only: true
 ---
 

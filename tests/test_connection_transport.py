@@ -1,4 +1,3 @@
-import ast
 import json
 import os
 import subprocess
@@ -18,11 +17,7 @@ from ae2claude_mcp import runtime
 class MCPConfigurationTests(unittest.TestCase):
     def test_shipped_templates_connect_to_the_server_default_port(self):
         root = Path(__file__).resolve().parents[1]
-        tree = ast.parse((root / 'ae2claude_server.py').read_text(encoding='utf-8'))
-        port = next(ast.literal_eval(node.value) for node in tree.body
-                    if isinstance(node, ast.Assign)
-                    and any(isinstance(target, ast.Name) and target.id == '_AE_PORT'
-                            for target in node.targets))
+        from ae2claude_server import _AE_PORT as port
 
         class Response:
             def __enter__(self): return self
@@ -33,7 +28,7 @@ class MCPConfigurationTests(unittest.TestCase):
             with self.subTest(template=filename):
                 config = json.loads((root / filename).read_text(encoding='utf-8'))
                 env = config['mcpServers']['ae2claude']['env']
-                with patch.dict(os.environ, env), patch(
+                with patch.dict(os.environ, env), patch.object(runtime, "_session", threading.local()), patch(
                     'ae_bridge._local_urlopen', return_value=Response()
                 ) as send:
                     with runtime.bridge():

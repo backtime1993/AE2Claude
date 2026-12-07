@@ -48,8 +48,18 @@ class ProjectGovernanceTests(unittest.TestCase):
 
     def test_native_http_server_has_burst_backlog_without_parallel_ae_calls(self) -> None:
         server = (ROOT / "ae2claude_server.py").read_text(encoding="utf-8")
-        self.assertIn("class _AEHTTPServer(ThreadingMixIn, HTTPServer)", server)
-        self.assertIn("request_queue_size = 64", server)
+        from concurrent.futures import ThreadPoolExecutor
+        from http.server import BaseHTTPRequestHandler
+        from ae2claude_server import _AEHTTPServer
+
+        # Construct an inactive server. Client transport can overlap, while the
+        # decorators below keep AE work serialized on the host.
+        with _AEHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler,
+                           bind_and_activate=False) as instance:
+            self.assertEqual(instance.request_queue_size, 64)
+            self.assertIsInstance(instance._workers, ThreadPoolExecutor)
+            self.assertTrue(instance._workers.submit(lambda: True).result(timeout=2))
+
         self.assertNotIn("ThreadingHTTPServer", server)
         self.assertIn("@_serialized\ndef _execute_jsx", server)
         self.assertIn("@_serialized\ndef _execute_code", server)

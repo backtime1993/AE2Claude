@@ -112,7 +112,7 @@ class LocalOriginTests(unittest.TestCase):
     def test_native_clients_work_without_cors_headers(self):
         with patch.object(native, '_execute_code', return_value={'ok':True,'result':'42'}) as execute:
             self.assertEqual(self.request(), (200, {'ok':True,'result':'42'}))
-            execute.assert_called_once_with('6*7')
+            execute.assert_called_once_with('6*7', wait_if_busy_ms=0)
 
     def test_transfer_encoding_is_rejected_before_execution(self):
         with patch.object(native, '_execute_code') as execute:
@@ -142,8 +142,8 @@ class BoundedReadTests(unittest.TestCase):
         source=call.call_args.args[0]
         setup='''const vm=require('node:vm');const visits=[];function CompItem(){}
 const c=new CompItem();Object.assign(c,{id:7,name:'comp',width:640,height:360,frameDuration:1/30,
-duration:10,numLayers:100000,layer(i){visits.push(i);return {id:i,name:'layer'+i,startTime:0,outPoint:10,label:1}}});
-const app={project:{numItems:4,file:null,activeItem:NONCOMP?{}:c}};
+duration:10,time:2.5,workAreaStart:1,workAreaDuration:7,numLayers:100000,layer(i){visits.push(i);return {id:i,name:'layer'+i,startTime:0,outPoint:10,label:1}}});
+const app={version:'27',project:{numItems:4,file:null,dirty:false,activeItem:NONCOMP?{}:c}};
 const result=JSON.parse(vm.runInNewContext(JSON.parse(process.argv[1]),{app,CompItem}));
 console.log(JSON.stringify({result,visits}));'''.replace('NONCOMP','true' if noncomp else 'false')
         run=subprocess.run(['node','-e',setup,json.dumps(source)],check=True,capture_output=True,text=True,encoding='utf-8')
@@ -160,6 +160,17 @@ console.log(JSON.stringify({result,visits}));'''.replace('NONCOMP','true' if non
         self.assertTrue(data['result']['truncated'])
         self.assertEqual(data['result']['layerCount'],100000)
 
+    def test_comp_context_reads_clock_and_dirty_flag_without_visiting_layers(self):
+        data = self.evaluate('get_overview', 0)
+        self.assertEqual(data['visits'], [])
+        result = data['result']
+        self.assertIs(result['project']['dirty'], False)
+        self.assertEqual(result['aeVersion'], '27')
+        self.assertEqual(result['comp']['time'], 2.5)
+        self.assertEqual(result['comp']['workAreaStart'], 1)
+        self.assertEqual(result['comp']['workAreaDuration'], 7)
+        self.assertTrue(result['truncated'])
+
     def test_noncomp_selection_and_out_of_range_page_are_empty(self):
         self.assertEqual(self.evaluate('get_overview',3,noncomp=True)['result']['comp'],None)
         self.assertEqual(self.evaluate('get_layer_page',100001,4)['visits'],[])
@@ -172,13 +183,13 @@ console.log(JSON.stringify({result,visits}));'''.replace('NONCOMP','true' if non
             ae.get_overview.assert_called_once_with(40)
             ae.project_info.assert_not_called();ae.comp_info.assert_not_called();ae.list_layers.assert_not_called()
 
-    def test_modern_jsx_skips_cep_watchdog_but_legacy_keeps_it(self):
+    def test_jsx_reads_never_start_the_legacy_cep_watchdog(self):
         for modern in [True,False]:
             ae=AEBridge.__new__(AEBridge);ae._base_url='http://127.0.0.1:8089'
             ae.health={'features':{'wrapsJsxErrors':modern}}
             with patch.object(ae,'_arm_script_dialog_watchdog',return_value=None) as arm, patch('ae_bridge._local_urlopen',return_value=io.BytesIO(b'{"ok":true,"result":"42"}')):
                 self.assertEqual(ae.run_jsx('6*7'),'42')
-                self.assertEqual(arm.call_count,0 if modern else 1)
+                arm.assert_not_called()
 
 
 class ExtendedNativeTests(unittest.TestCase):

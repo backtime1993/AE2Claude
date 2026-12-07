@@ -23,6 +23,7 @@ Usage:
 """
 import json
 import time
+import os
 import urllib.error
 import urllib.request
 
@@ -32,9 +33,11 @@ class CEPError(RuntimeError):
 
 
 class PinPlacer:
-    def __init__(self, cep_url: str = "http://127.0.0.1:8891", ae_url: str = "http://127.0.0.1:18889"):
-        self.cep = cep_url.rstrip("/")
-        self.ae = ae_url.rstrip("/")
+    def __init__(self, cep_url=None, ae_url=None):
+        bridge_port = int(os.environ.get("AE2CLAUDE_PORT", "18889"))
+        pin_port = 8925 if bridge_port == 18925 else 8891
+        self.cep = (cep_url or f"http://127.0.0.1:{pin_port}").rstrip("/")
+        self.ae = (ae_url or f"http://127.0.0.1:{bridge_port}").rstrip("/")
         self.comp_id = None
         self.layer_index = None
         self.zoom = None

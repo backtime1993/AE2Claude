@@ -255,11 +255,11 @@ console.log(vm.runInNewContext(code,{app:{project},CompItem,FootageItem,Property
     def test_motion_unavailable_and_truncated_streams(self):
         targets = {"compId": 4, "fps": 30, "targets": [
             {"layerId": 7, "path": ["x"]}, {"layerId": 8, "path": ["y"]}], "truncated": True}
-        call = Mock(side_effect=[targets, {"keyframes": [], "truncated": True}, RuntimeError("unsupported")])
+        call = Mock(side_effect=[targets, {"ok":False,"kind":"native_unavailable"}, {"keyframes": [], "truncated": True}, RuntimeError("unsupported")])
         report = run_motion_review(call, {})
         self.assertEqual(report["status"], "incomplete")
         self.assertEqual(report["coverage"]["propertiesReviewed"], 1)
-        self.assertEqual(call.call_args_list[1].args[0], "get_native_keyframes")
+        self.assertEqual(call.call_args_list[1].args[0], "get_native_keyframes_batch")
 
     def test_collector_limits_checked_before_jsx(self):
         ae = Mock()

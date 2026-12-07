@@ -5,6 +5,7 @@ import inspect
 import types
 from typing import Any, get_args, get_origin
 
+from .production import option_schemas
 from ae_bridge import AEBridge
 from ae_native_protocol import operation_contracts
 
@@ -52,7 +53,7 @@ def _category(name: str) -> str:
         (("validate_expressions",), "validation"),
         (("render_", "start_render", "add_to_render"), "render"),
         (("add_effect", "set_effect", "enumerate_effect"), "effects"),
-        (("add_puppet", "set_puppet", "list_puppet", "auto_place_puppet"), "puppet"),
+        (("prepare_puppet", "add_puppet", "set_puppet", "list_puppet", "auto_place_puppet"), "puppet"),
         (("add_text", "set_text", "animate_text"), "text"),
         (("add_shape",), "shape"),
         (("add_mask", "set_mask", "remove_mask", "animate_mask"), "mask"),
@@ -145,6 +146,7 @@ def capabilities(query: str = "", category: str = "") -> dict[str, Any]:
             },
             "fallback": {"name": "jsx-single-dispatch", "types": ["ae-scriptable"]},
         },
+        "productionActions":option_schemas(),
         "nativeOperations": operation_contracts(),
         "methodCount": len(methods),
         "methods": methods,

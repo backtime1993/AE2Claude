@@ -150,7 +150,7 @@ class TimelineBatchLiveTests(unittest.TestCase):
         self.assertEqual(self.ae.get_value('target', 'opacity'), 37)
 
     def test_native_invalid_time_cannot_leave_an_earlier_write(self):
-        with self.assertRaisesRegex(RuntimeError, 'time must be finite and within'):
+        with self.assertRaisesRegex(ValueError, 'time must be within'):
             self.ae.property_batch(self.layer, [
                 {'action': 'set', 'path': self.opacity, 'value': 12},
                 {'action': 'set', 'path': self.rotation, 'value': 40, 'time': 86401}], backend='native')

@@ -44,6 +44,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./artifacts/tests/native-queue-test.exe 2>&1 | Tee-Object artifacts/tests/native-queue.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cl /nologo /std:c++17 /EHsc /W4 /WX /Fe:artifacts/tests/native-window-test.exe /Fo:artifacts/tests/native-window-test.obj tests/native_window_test.cpp user32.lib 2>&1 | Tee-Object artifacts/tests/native-window-build.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./artifacts/tests/native-window-test.exe 2>&1 | Tee-Object artifacts/tests/native-window.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cl /nologo /std:c++17 /EHsc /W4 /WX /Fe:artifacts/tests/native-automation-test.exe /Fo:artifacts/tests/native-automation-test.obj tests/native_automation_test.cpp 2>&1 | Tee-Object artifacts/tests/native-automation-build.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./artifacts/tests/native-automation-test.exe 2>&1 | Tee-Object artifacts/tests/native-automation.txt
@@ -70,7 +74,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force artifacts/tests | Out-Null
           @{ testedCommit = (git rev-parse HEAD); headCommit = '${{ github.event.pull_request.head.sha }}'; runner = '${{ runner.os }}'; liveAE = $false } | ConvertTo-Json | Set-Content artifacts/tests/context.json -Encoding utf8
-          uv run python -m unittest discover -s tests -v 2>&1 | Tee-Object artifacts/tests/python.txt
+          uv run --locked --group test python -m pytest tests -ra 2>&1 | Tee-Object artifacts/tests/python.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
@@ -97,6 +101,8 @@ jobs:
           if ($wheels.Count -ne 1) { throw 'Expected one freshly built wheel' }
           uv pip install --python .venv/Scripts/python.exe --no-deps --reinstall $wheels[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./.venv/Scripts/python.exe -I -c "from ae2claude_mcp._preview_png import encode; assert callable(encode)"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows release wheel is missing its Rust PNG encoder' }
           & ./.venv/Scripts/python.exe tools/check_distribution.py $wheels[0].FullName --report artifacts/distribution/smoke.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           @{ testedCommit = (git rev-parse HEAD); headCommit = '${{ github.event.pull_request.head.sha }}'; includesAex = $false } | ConvertTo-Json | Set-Content artifacts/distribution/context.json -Encoding utf8

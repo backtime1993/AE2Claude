@@ -59,3 +59,9 @@ validation, and unchanged keys after rejection against the loaded AEX.
 Preview deadlines include the bridge call, asynchronous PNG stabilization and
 image processing. A timed-out preview is not replayed; an AE render already in
 progress may still complete. Confirm host recovery before another operation.
+
+## 5.0 双宿主验收
+
+在专用的空白、未保存工程执行。设置对应的 AE2CLAUDE_PORT 和 AE2CLAUDE_EXPECTED_AE_MAJOR，启用 AE2CLAUDE_LIVE_TEST、AE2CLAUDE_PRODUCTION_LIVE_TEST、AE2CLAUDE_SKILL_LIVE_TEST。三者均取值 1。每次设置独立的 AE2CLAUDE_PRODUCTION_TEST_DIR，以便验证 MOGRT 导出的防覆盖行为。
+
+运行全套 tests、test_v3.py 和上述压力测试。另外运行 tools/stress_v5.py，传入 --ae-major 25 或 27、--rounds 12 以及 --output 指定本地 JSON。每一轮验证跨图层预检与单次撤销、过期修订拒写、关键帧读回、字形轮廓、两种预览、局部裁图与外部参考图像素差，结束后回读工程状态。

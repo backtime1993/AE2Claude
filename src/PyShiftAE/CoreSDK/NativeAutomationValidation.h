@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace NativeAutomation {
-constexpr const char* kRevision = "native-automation-20260926";
+constexpr const char* kRevision = "native-automation-5.0";
 constexpr int kMaxSamples = 2048;
 constexpr int kMaxKeys = 4096;
 constexpr int kMaxSnapshotRows = 2000;
