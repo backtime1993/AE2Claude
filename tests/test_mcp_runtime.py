@@ -107,11 +107,44 @@ class CheckpointStoreTests(unittest.TestCase):
             self.assertEqual(entries[0]["label"], "before edit")
             json.loads(store.meta_path(project, checkpoint_id).read_text(encoding="utf-8"))
 
-    def test_preview_file_stability_wait(self) -> None:
+    def test_preview_waits_for_png_end_even_if_a_partial_file_stops_growing(self):
+        from PIL import Image
         with tempfile.TemporaryDirectory() as td:
-            preview = Path(td) / "frame.png"
-            preview.write_bytes(b"png-data")
-            self.assertEqual(_wait_for_complete_file(preview, 1.0), 8)
+            path = Path(td) / "frame.png"
+            Image.new("RGBA", (2, 2)).save(path)
+            complete = path.read_bytes()
+            path.write_bytes(complete[:-12])
+            with self.assertRaises(TimeoutError):
+                _wait_for_complete_file(path, 0.04)
+            with patch("ae2claude_mcp.previews.time.sleep",
+                       side_effect=lambda _: path.write_bytes(complete)) as pause:
+                self.assertEqual(_wait_for_complete_file(path, 1), len(complete))
+                pause.assert_called_once()
+            with patch("ae2claude_mcp.previews.time.sleep") as pause:
+                self.assertEqual(_wait_for_complete_file(path, 1), len(complete))
+                pause.assert_not_called()
+
+    def test_preview_png_encoders_preserve_channels_profile_and_transparency(self):
+        from PIL import Image
+        from ae2claude_mcp import previews
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "试帧.png"
+            for mode in ("RGB", "RGBA"):
+                channels = len(mode)
+                image = Image.frombytes(mode, (8, 8), bytes(range(64 * channels)))
+                image.info["icc_profile"] = b"sample colour profile"
+                for backend in (None, previews._rust_encoder()):
+                    with self.subTest(mode=mode, rust=backend is not None), patch.object(previews, "_rust_encoder", return_value=backend):
+                        name = previews.save_preview_png(image, path)
+                        self.assertEqual(name, "rust" if backend is not None else "pillow")
+                        with Image.open(path) as result:
+                            self.assertEqual((result.mode, result.tobytes()), (mode, image.tobytes()))
+                            self.assertEqual(result.info["icc_profile"], image.info["icc_profile"])
+            image = Image.new("RGB", (2, 2), "red")
+            image.info["transparency"] = (255, 0, 0)
+            self.assertEqual(previews.save_preview_png(image, path), "pillow")
+            with Image.open(path) as result:
+                self.assertEqual(result.convert("RGBA").getpixel((0, 0)), (255, 0, 0, 0))
 
     def test_checkpoint_creation_with_saved_project(self) -> None:
         class FakeBridge:

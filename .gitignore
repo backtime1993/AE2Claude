@@ -25,3 +25,6 @@ __pycache__/
 /src/PyShiftAE/Win/.vs/
 /src/PyShiftAE/Win/*.user
 /src/PyShiftAE/Win/*.VC.db
+/native/preview-png/target/
+/ae2claude_mcp/_preview_png*.pyd
+/ae2claude_mcp/_preview_png*.so

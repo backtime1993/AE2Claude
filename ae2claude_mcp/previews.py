@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+from functools import cache
 import math
 import os
 import tempfile
@@ -38,43 +39,76 @@ def prune_previews(*, max_age_hours: int = 24) -> int:
     return removed
 
 
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PNG_END = bytes.fromhex("0000000049454e44ae426082")
+
+
 def _wait_for_complete_file(path: Path, timeout_seconds: float = 30.0) -> int:
-    """Wait until AE's asynchronous PNG writer has stopped growing the file."""
+    """AE may return before its PNG writer has created or finished the file."""
     deadline = time.monotonic() + timeout_seconds
-    last_size = -1
-    stable_samples = 0
     while time.monotonic() < deadline:
         try:
-            size = path.stat().st_size
-        except OSError:
-            size = 0
-        if size > 0 and size == last_size:
-            stable_samples += 1
-            if stable_samples >= 3:
-                return size
-        else:
-            stable_samples = 0
-            last_size = size
-        time.sleep(0.1)
+            with path.open("rb") as source:
+                if source.read(8) == _PNG_SIGNATURE:
+                    size = source.seek(0, os.SEEK_END)
+                    if size >= 45:
+                        source.seek(-len(_PNG_END), os.SEEK_END)
+                        if source.read() == _PNG_END:
+                            return size
+        except (FileNotFoundError, PermissionError):
+            pass
+        time.sleep(min(0.01, max(0, deadline - time.monotonic())))
     raise TimeoutError("AE preview PNG did not finish writing before timeout; render was not replayed")
 
 
-def _optimize_preview(path: Path, max_width: int) -> tuple[int, int, int]:
+@cache
+def _rust_encoder():
+    try:
+        from . import _preview_png
+    except ImportError:
+        return None
+    return _preview_png
+
+
+def save_preview_png(image, output: Path) -> str:
+    # Pillow handles EXIF and colour-key transparency using mode-specific rules.
+    # An optional extension keeps source installations usable without a Rust compiler.
+    native = _rust_encoder()
+    if native is not None and "exif" not in image.info and "transparency" not in image.info:
+        native.encode(output, image.tobytes(), image.width, image.height,
+                      len(image.getbands()), image.info.get("icc_profile"))
+        return "rust"
+    image.save(output, format="PNG", compress_level=6)
+    return "pillow"
+
+
+def _optimize_preview(path: Path, max_width: int, deadline: float) -> tuple[int, int, int, str]:
     from PIL import Image
     max_width = max(320, min(max_width, 4096))
     optimized = path.with_name(f"{path.stem}-optimized.png")
-    with Image.open(path) as image:
-        image.load()
-        if image.width > max_width:
-            ratio = max_width / image.width
-            target = (max_width, max(1, round(image.height * ratio)))
-            image.thumbnail(target, Image.Resampling.LANCZOS)
-        if image.mode not in {"RGB", "RGBA"}:
-            image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
-        width, height = image.size
-        image.save(optimized, format="PNG", optimize=True, compress_level=6)
-    os.replace(optimized, path)
-    return width, height, path.stat().st_size
+    try:
+        with Image.open(path) as image:
+            image.load()
+            if image.width > max_width:
+                ratio = max_width / image.width
+                target = (max_width, max(1, round(image.height * ratio)))
+                image.thumbnail(target, Image.Resampling.LANCZOS)
+            if image.mode not in {"RGB", "RGBA"}:
+                image = image.convert("RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB")
+            width, height = image.size
+            encoder = save_preview_png(image, optimized)
+        while True:
+            try:
+                os.replace(optimized, path)
+                break
+            except PermissionError as exc:
+                # IEND may be visible before the Windows writer releases its handle.
+                if getattr(exc, "winerror", None) not in (5, 32, 33) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+    finally:
+        optimized.unlink(missing_ok=True)
+    return width, height, path.stat().st_size, encoder
 
 
 def render_preview(
@@ -126,11 +160,12 @@ def render_preview(
     if remaining <= 0:
         raise TimeoutError("Preview time budget exhausted; render was not replayed")
     _wait_for_complete_file(output, timeout_seconds=remaining)
-    preview_width, preview_height, size_bytes = _optimize_preview(output, max_width)
+    preview_width, preview_height, size_bytes, encoder = _optimize_preview(output, max_width, deadline)
     if time.monotonic() > deadline:
         raise TimeoutError("Preview time budget exhausted; render was not replayed")
     result["path"] = str(output)
     result["sizeBytes"] = size_bytes
+    result["pngEncoder"] = encoder
     result["previewWidth"] = preview_width
     result["previewHeight"] = preview_height
     result["sha256"] = hashlib.sha256(output.read_bytes()).hexdigest()

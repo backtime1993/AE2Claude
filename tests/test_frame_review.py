@@ -47,6 +47,7 @@ class FrameReviewTests(unittest.TestCase):
         frames = [self.frame(Image.new('RGB', (160, 90), color), i)
                   for i, color in enumerate(['red', 'green', 'blue'])]
         result = self.capture(frames)
+        self.assertIn(result["grid"]["pngEncoder"], {"rust", "pillow"})
         with Image.open(result['grid']['path']) as grid:
             self.assertLessEqual(max(grid.size), 1600)
             for cell, color in zip(result['grid']['cells'], [(255, 0, 0), (0, 128, 0), (0, 0, 255)]):
@@ -60,6 +61,7 @@ class FrameReviewTests(unittest.TestCase):
         result = self.capture([self.frame(left), self.frame(right, 1)])
         cid = result['captureId']
         diff = review.compare_frames(cid, 0, cid, 1, 8)
+        self.assertEqual(diff['diff']['pngEncoder'], diff['sideBySide']['pngEncoder'])
         self.assertEqual(diff['changedPixels'], 1)
         self.assertEqual(diff['changedRatio'], .01)
         self.assertEqual(diff['bbox'], (3, 4, 4, 5))

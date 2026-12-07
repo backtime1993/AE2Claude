@@ -17,7 +17,7 @@ from typing import Any
 
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
-from .previews import preview_root, render_preview
+from .previews import preview_root, render_preview, save_preview_png
 from .runtime import require_enabled
 
 
@@ -27,8 +27,8 @@ def _digest(path: Path) -> str:
 
 def _artifact(image: Image.Image, prefix: str) -> dict[str, Any]:
     path = preview_root() / f"{prefix}-{uuid.uuid4().hex}.png"
-    image.save(path, format="PNG")
-    return {"path": str(path), "width": image.width, "height": image.height,
+    encoder = save_preview_png(image, path)
+    return {"path": str(path), "pngEncoder": encoder, "width": image.width, "height": image.height,
             "sha256": _digest(path), "sizeBytes": path.stat().st_size}
 
 

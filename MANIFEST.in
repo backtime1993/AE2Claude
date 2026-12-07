@@ -1,0 +1,2 @@
+include native/preview-png/Cargo.toml native/preview-png/Cargo.lock
+recursive-include native/preview-png/src *.rs

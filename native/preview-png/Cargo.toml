@@ -1,0 +1,15 @@
+[package]
+name = "ae2claude-preview-png"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+name = "_preview_png"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.27", features = ["extension-module", "abi3-py312"] }
+png = "0.18.1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

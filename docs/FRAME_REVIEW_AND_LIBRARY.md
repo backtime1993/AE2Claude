@@ -72,3 +72,7 @@ a completed AE write into a retryable tool failure.
 
 The existing `ae_scripts` / `ae_run_script` registered catalog remains available;
 the new library supplements it rather than overwriting bundled tools.
+
+## Preview PNG encoding
+
+Single-frame and timeline previews wait for the PNG end marker from AE before decoding. Both use lossless PNG compression, including alpha. Exported frames, contact sheets, difference maps and side-by-side PNGs share the encoder and report the active backend in `pngEncoder`. Release and editable builds compile the optional Rust encoder with Cargo. Source installs without a compiler and images requiring EXIF or colour-key transparency handling use Pillow. ICC profiles are preserved by both backends.
