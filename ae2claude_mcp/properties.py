@@ -153,6 +153,8 @@ def property_batch(
             bridge, selector, normalized, dry_run, undo_name, fail_fast
         )
 
+    if "property_batch" in getattr(bridge,"health",{}).get("features",{}).get("nativeOperations",[]):
+        return bridge._native_request("property_batch",dict(layer=selector,operations=normalized,dry_run=dry_run,undo_name=undo_name,fail_fast=fail_fast))
     code = (
         "import json\n"
         + _python_layer_prelude(selector)
@@ -191,6 +193,8 @@ def inspect_properties(
     backend = str(backend).lower()
     if backend not in {"auto", "native", "jsx"}:
         raise ValueError("backend must be auto, native, or jsx")
+    if backend != "jsx" and "inspect_streams" in getattr(bridge,"health",{}).get("features",{}).get("nativeOperations",[]):
+        return bridge._native_request("inspect_streams",dict(layer=selector,path=normalized_path,max_depth=max_depth,max_nodes=max_nodes))
     if backend != "jsx":
         code = (
             "import json\n"

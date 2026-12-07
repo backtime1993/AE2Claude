@@ -10,228 +10,272 @@
   },
   {
     "slug": "摄像机",
+    "risk": "write",
     "name": "摄像机",
     "file": "摄像机.jsx"
   },
   {
     "slug": "复制合成",
+    "risk": "write",
     "name": "复制合成",
     "file": "复制合成.jsx"
   },
   {
     "slug": "合成位置取整",
+    "risk": "destructive",
     "name": "合成位置取整",
     "file": "合成位置取整.jsx"
   },
   {
     "slug": "取消父级",
+    "risk": "write",
     "name": "取消父级",
     "file": "取消父级.jsx"
   },
   {
     "slug": "透明度",
+    "risk": "destructive",
     "name": "透明度",
     "file": "透明度.jsx"
   },
   {
     "slug": "删除蒙版",
+    "risk": "destructive",
     "name": "删除蒙版",
     "file": "删除蒙版.jsx"
   },
   {
     "slug": "删效果-Ctrl删关键帧-Alt删表达式",
+    "risk": "destructive",
     "name": "删效果/ Ctrl删关键帧/ Alt删表达式",
     "file": "删效果-Ctrl删关键帧-Alt删表达式.jsx"
   },
   {
     "slug": "预合成独显-尺寸-合成",
+    "risk": "write",
     "name": "预合成独显 尺寸≥合成",
     "file": "预合成独显-尺寸-合成.jsx"
   },
   {
     "slug": "新建黑色纯色",
+    "risk": "write",
     "name": "新建黑色纯色",
     "file": "新建黑色纯色.jsx"
   },
   {
     "slug": "删除选中图层以外的图层",
+    "risk": "destructive",
     "name": "删除选中图层以外的图层",
     "file": "删除选中图层以外的图层.jsx"
   },
   {
     "slug": "复制蒙版给第一选择图层",
+    "risk": "write",
     "name": "复制蒙版给第一选择图层",
     "file": "复制蒙版给第一选择图层.jsx"
   },
   {
     "slug": "空对象",
+    "risk": "write",
     "name": "空对象",
     "file": "空对象.jsx"
   },
   {
     "slug": "裁剪到关键帧",
+    "risk": "write",
     "name": "裁剪到关键帧",
     "file": "裁剪到关键帧.jsx"
   },
   {
     "slug": "反裁剪",
+    "risk": "write",
     "name": "反裁剪",
     "file": "反裁剪.jsx"
   },
   {
     "slug": "图层对齐光标-不破坏结构",
+    "risk": "write",
     "name": "图层对齐光标（不破坏结构））",
     "file": "图层对齐光标-不破坏结构.jsx"
   },
   {
     "slug": "裁剪到选中第一层",
+    "risk": "write",
     "name": "裁剪到选中第一层",
     "file": "裁剪到选中第一层.jsx"
   },
   {
     "slug": "设置工作区到所选",
+    "risk": "write",
     "name": "设置工作区到所选",
     "file": "设置工作区到所选.jsx"
   },
   {
     "slug": "图层时长工作区裁切",
+    "risk": "write",
     "name": "图层时长工作区裁切",
     "file": "图层时长工作区裁切.jsx"
   },
   {
     "slug": "切尾帧",
+    "risk": "destructive",
     "name": "切尾帧",
     "file": "切尾帧.jsx"
   },
   {
     "slug": "对齐",
+    "risk": "destructive",
     "name": "对齐",
     "file": "对齐.jsx"
   },
   {
     "slug": "分镜裁剪",
+    "risk": "write",
     "name": "分镜裁剪",
     "file": "分镜裁剪.jsx"
   },
   {
     "slug": "匹配到合成分辨率",
+    "risk": "write",
     "name": "匹配到合成分辨率",
     "file": "匹配到合成分辨率.jsx"
   },
   {
     "slug": "关键帧mark-ctrl清除-alt合成外",
+    "risk": "destructive",
     "name": "关键帧mark ctrl清除 alt合成外",
     "file": "关键帧mark-ctrl清除-alt合成外.jsx"
   },
   {
     "slug": "光标图层跳转",
+    "risk": "write",
     "name": "光标图层跳转",
     "file": "光标图层跳转.jsx"
   },
   {
     "slug": "删除空帧",
+    "risk": "destructive",
     "name": "删除空帧",
     "file": "删除空帧.jsx"
   },
   {
     "slug": "快速添加帧",
+    "risk": "write",
     "name": "快速添加帧",
     "file": "快速添加帧.jsx"
   },
   {
     "slug": "模糊转场",
+    "risk": "write",
     "name": "模糊转场",
     "file": "模糊转场.jsx"
   },
   {
     "slug": "翻转",
+    "risk": "write",
     "name": "翻转",
     "file": "翻转.jsx"
   },
   {
     "slug": "快速复制层对齐cti",
+    "risk": "write",
     "name": "快速复制层对齐cti",
     "file": "快速复制层对齐cti.jsx"
   },
   {
     "slug": "匹配图层大小合成",
+    "risk": "write",
     "name": "匹配图层大小合成",
     "file": "匹配图层大小合成.jsx"
   },
   {
     "slug": "comp-trim-end",
+    "risk": "write",
     "name": "裁尾（合成结束点→光标）",
     "file": "comp-trim-end.jsx",
     "note": "⚠️ 无选中=裁合成 / 选中预合成=裁嵌套"
   },
   {
     "slug": "comp-trim-start",
+    "risk": "destructive",
     "name": "裁头（合成起始点→光标）",
     "file": "comp-trim-start.jsx",
     "note": "⚠️ 同上 + 含关键帧偏移"
   },
   {
     "slug": "auto-crop",
+    "risk": "destructive",
     "name": "自动裁剪到内容",
     "file": "auto-crop.jsx",
     "note": "⚠️ 必须无选中层 + 不支持Shape层"
   },
   {
     "slug": "crop-duration",
+    "risk": "destructive",
     "name": "裁剪时长到内容",
     "file": "crop-duration.jsx",
     "note": "⚠️ 必须无选中层"
   },
   {
     "slug": "mask-crop",
+    "risk": "destructive",
     "name": "蒙版裁剪",
     "file": "mask-crop.jsx",
     "note": "⚠️ 必须无选中层 + 先画好蒙版"
   },
   {
     "slug": "purge-cache",
+    "risk": "destructive",
     "name": "Edit > Purge > All Cache",
     "file": "purge-cache.jsx"
   },
   {
     "slug": "expr-loop100",
+    "risk": "write",
     "name": "循环100",
     "file": "expr-loop100.jsx"
   },
   {
     "slug": "expr-camera-follow",
+    "risk": "write",
     "name": "摄像机跟随",
     "file": "expr-camera-follow.jsx"
   },
   {
     "slug": "expr-continue",
+    "risk": "write",
     "name": "继续运动",
     "file": "expr-continue.jsx"
   },
   {
     "slug": "expr-wiggle",
+    "risk": "write",
     "name": "抖动",
     "file": "expr-wiggle.jsx"
   },
   {
     "slug": "effect-grow-bounds",
+    "risk": "write",
     "name": "Grow Bounds 效果",
     "file": "effect-grow-bounds.jsx"
   },
   {
     "slug": "align-keys-to-cti",
+    "risk": "destructive",
     "name": "Align Keys to Current Time",
     "file": "align-keys-to-cti.jsx",
     "note": "移动选中帧到CTI"
   },
   {
     "slug": "clone-keys",
+    "risk": "write",
     "name": "Clone Keys",
     "file": "clone-keys.jsx",
     "note": "复制选中帧到CTI，Ctrl=尾部对齐"
   },
   {
     "slug": "set-anchor-point",
+    "risk": "destructive",
     "name": "Set Anchor Point",
     "file": "set-anchor-point.jsx",
     "note": "移动锚点到9宫格位置(tl/tm/tr/ml/mm/mr/bl/bm/br)，--mode指定位置",
@@ -239,18 +283,21 @@
   },
   {
     "slug": "auto-trim-comp",
+    "risk": "destructive",
     "name": "Auto Trim Comp",
     "file": "auto-trim-comp.jsx",
     "note": "裁剪合成到内容范围，Ctrl=仅选中图层"
   },
   {
     "slug": "separate-xy",
+    "risk": "destructive",
     "name": "Separate X/Y (Retain Easing)",
     "file": "separate-xy.jsx",
     "note": "分离Position维度并保留缓动"
   },
   {
     "slug": "clean-keyframes",
+    "risk": "destructive",
     "name": "Clean Keyframes",
     "file": "clean-keyframes.jsx",
     "note": "删除图层范围外多余帧，Ctrl=全合成"

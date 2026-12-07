@@ -33,7 +33,7 @@ import urllib.parse
 import http.client
 from typing import Optional, List, Dict, Any, Tuple, Union
 
-__version__ = "4.5.0"
+__version__ = "5.0.0"
 
 @lru_cache(maxsize=1)
 def _puppet_extension_path():
@@ -62,24 +62,36 @@ def pin_port_for_bridge(port):
 _JSX_ERROR_KEY = "__ae2claude_error__"
 
 
-class _NoBridgeRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(req.full_url, code, "Bridge redirect refused", headers, fp)
-
-
 _LOCAL_HTTP = threading.local()
 
 
 def _local_urlopen(request, timeout):
-    """Loopback only, no proxy discovery, redirects, or request replay."""
     url = urllib.parse.urlsplit(request.full_url)
-    if url.scheme != 'http' or url.hostname != '127.0.0.1':
-        raise ValueError('AE bridge requests must use HTTP loopback')
-    opener = getattr(_LOCAL_HTTP, 'opener', None)
-    if opener is None:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoBridgeRedirect())
-        _LOCAL_HTTP.opener = opener
-    return opener.open(request, timeout=timeout)
+    if url.scheme != "http" or url.hostname != "127.0.0.1" or url.username or url.password:
+        raise ValueError("AE bridge requests must use HTTP loopback")
+    port = url.port or 80
+    conn = getattr(_LOCAL_HTTP, "connection", None)
+    # Dispose of an idle socket before its server-side keep-alive timeout.
+    if conn is None or conn.port != port or time.monotonic() - getattr(_LOCAL_HTTP, "used", 0) > 2:
+        if conn is not None:
+            conn.close()
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        _LOCAL_HTTP.connection = conn
+    conn.timeout = timeout
+    if conn.sock:
+        conn.sock.settimeout(timeout)
+    try:
+        target = urllib.parse.urlunsplit(("", "", url.path or "/", url.query, ""))
+        conn.request(request.get_method(), target, body=request.data, headers=dict(request.header_items()))
+        response = conn.getresponse()
+        _LOCAL_HTTP.used = time.monotonic()
+        if response.status >= 300:
+            raise urllib.error.HTTPError(request.full_url, response.status, response.reason, response.headers, response)
+        return response
+    except BaseException:
+        conn.close()
+        _LOCAL_HTTP.connection = None
+        raise
 
 
 def _read_bridge_response(response):
@@ -97,9 +109,9 @@ def _jsx_json_compat() -> str:
     for path in candidates:
         if path.is_file():
             polyfill = path.read_text(encoding='utf-8')
-            return ('var JSON=this.JSON;'
+            return ('var __ae2g=typeof $!=="undefined"?$.global:this;var JSON=__ae2g.__ae2_json||this.JSON;'
                     'if(!JSON || typeof JSON.stringify!=="function" || typeof JSON.parse!=="function")'
-                    '{JSON={};eval(' + json.dumps(polyfill, ensure_ascii=True) + ');}')
+                    '{JSON={};eval(' + json.dumps(polyfill, ensure_ascii=True) + ');__ae2g.__ae2_json=JSON;}')
     raise RuntimeError('Bundled JSON compatibility script is missing; reinstall AE2Claude')
 
 
@@ -510,7 +522,7 @@ def _layer_names(names, label):
 
 class AEBridge:
     """
-    AE2Claude Bridge v4.5.0 - Agent-native API for After Effects.
+    AE2Claude Bridge v5.0.0 - Agent-native API for After Effects.
 
     Design principles:
     - One method = one AE logical action (no fat methods)
@@ -571,7 +583,7 @@ class AEBridge:
                     raise ConnectionError("PyShiftAE health check failed")
                 self.health = data
                 server_version = str(data.get('bridge_version') or '')
-                if server_version and server_version.split('.', 1)[0] != __version__.split('.', 1)[0]:
+                if server_version and not server_version.startswith('4.') and server_version.split('.', 1)[0] != __version__.split('.', 1)[0]:
                     raise ConnectionError(
                         f"AE2Claude major version mismatch: client={__version__}, "
                         f"server={server_version}"
@@ -1713,22 +1725,20 @@ return lines.join("\n");
     def describe_effect(self, match_name: str) -> dict:
         """
         自省指定效果的所有属性。
-        临时添加效果到 probe solid，递归遍历属性树，返回结构化元数据后 undo。
+        从已有实例读取参数；尚未应用的效果返回安装目录元数据。
         """
         match_json = json.dumps(match_name, ensure_ascii=False)
         jsx = (
             '(function(){'
-            'var c=app.project.activeItem;'
-            'if(!c||!(c instanceof CompItem))return JSON.stringify({error:"No active comp"});'
-            'app.beginUndoGroup("__describe__");'
-            'try{'
-            'var solid=c.layers.addSolid([0,0,0],"__describe__",10,10,1);'
-            'var efxG=solid.property("Effects");'
             'var mn=' + match_json + ';'
-            'if(!efxG.canAddProperty(mn)){'
-            'solid.remove();app.endUndoGroup();app.executeCommand(16);'
+            'var eff=null,layers=[],p=app.project;'
+            'for(var i=1;i<=p.numItems&&!eff;i++){var c=p.item(i);if(!(c instanceof CompItem))continue;'
+            'for(var j=1;j<=c.numLayers&&!eff;j++){var group=c.layer(j).property("ADBE Effect Parade");'
+            'if(group)for(var k=1;k<=group.numProperties;k++)if(group.property(k).matchName===mn){eff=group.property(k);break;}}}'
+            'if(!eff){var catalog=app.effects;for(var i=0;i<catalog.length;i++){var e=catalog[i];if(e.matchName===mn)'
+            'return JSON.stringify({matchName:mn,displayName:e.displayName,category:e.category,'
+            'properties:[],parametersAvailable:false,source:"installed-catalog"});}'
             'return JSON.stringify({error:"Effect not available",matchName:mn});}'
-            'var eff=efxG.addProperty(mn);'
             'var VT={};'
             'VT[PropertyValueType.NO_VALUE]="NO_VALUE";'
             'VT[PropertyValueType.ThreeD_SPATIAL]="3D_SPATIAL";'
@@ -1767,13 +1777,7 @@ return lines.join("\n");
             'walk(eff,0);'
             'var result={displayName:eff.name,matchName:eff.matchName,'
             'numProperties:eff.numProperties,properties:props};'
-            'solid.remove();app.endUndoGroup();app.executeCommand(16);'
-            'return JSON.stringify(result);'
-            '}catch(e){'
-            'try{app.endUndoGroup();}catch(x){}'
-            'try{app.executeCommand(16);}catch(x){}'
-            'return JSON.stringify({error:e.toString()});'
-            '}'
+            'result.source="existing-instance";result.parametersAvailable=true;return JSON.stringify(result);'
             '})()'
         )
         r = self.run_jsx(jsx, timeout=60000)
@@ -2620,19 +2624,7 @@ return lines.join("\n");
 
     # ── Layer Styles ───────────────────────────────────────
 
-    def add_layer_style(self, name: str, style: str,
-                         props: Dict[str, Any] = None) -> str:
-        """
-        [EXPERIMENTAL] Enable a Layer Style via AEGP SDK DynamicStreamSuite.
-
-        WARNING: AE scripting support for Layer Styles is limited.
-        Many styles return ERR:not_scriptable. Use at own risk.
-
-        style: drop_shadow/inner_shadow/outer_glow/inner_glow/bevel_emboss/
-               satin/color_overlay/gradient_overlay/pattern_overlay/stroke
-        props: Property dict (key = AE matchName)
-        """
-        style_matchnames = {
+    _STYLE_MATCHNAMES = {
             "drop_shadow": "dropShadow/enabled",
             "inner_shadow": "innerShadow/enabled",
             "outer_glow": "outerGlow/enabled",
@@ -2644,25 +2636,27 @@ return lines.join("\n");
             "pattern_overlay": "patternFill/enabled",
             "stroke": "frameFX/enabled",
         }
-        mn = style_matchnames.get(style)
-        if not mn:
-            raise ValueError(f"Unknown layer style '{style}'. Available: {list(style_matchnames.keys())}")
 
-        # Layer Styles 需要 AEGP SDK DynamicStreamSuite（C++ 链式调用），
-        # 当前架构下从 HTTP 线程调用不稳定（idle hook 死锁风险）。
-        # 需要手动通过 AE 菜单启用：Layer > Layer Styles > ...
-        return ("ERR:not_scriptable — Layer Styles require AE menu: "
-                "Layer > Layer Styles > " + style.replace('_', ' ').title())
+    def add_layer_style(self, name: str, style: str, props: Dict[str, Any] = None) -> str:
+        """Enable an existing AE layer-style stream by stable ID. Parameters use match names."""
+        result=self.enable_layer_style(name,style,True)
+        if result!="ok" or not props:return result
+        group=self._STYLE_MATCHNAMES[style]
+        edits=[{"action":"set","path":["ADBE Layer Styles",group,k],"value":v} for k,v in props.items()]
+        changes=self.property_batch(name,edits)
+        return "ok" if changes.get("ok") else "ERR:"+str(changes)
 
-    def enable_layer_style(self, name: str, style: str,
-                            enabled: bool = True) -> str:
-        """
-        [EXPERIMENTAL] Toggle a Layer Style on/off.
-
-        WARNING: AE's canSetEnabled returns false for most styles.
-        This method may silently fail.
-        """
-        return ("ERR:not_scriptable — Layer Styles require AE menu")
+    def enable_layer_style(self, name: str, style: str, enabled: bool = True) -> str:
+        """Toggle an existing style in the active composition and read its AEGP flag back."""
+        match=self._STYLE_MATCHNAMES.get(style)
+        if match is None:raise ValueError("Unknown layer style "+style)
+        snapshot=self.get_native_snapshot()
+        layers=(snapshot.get("composition") or {}).get("layers",[])
+        hits=[x for x in layers if x["name"]==name]
+        if len(hits)!=1:return "ERR:layer name missing or ambiguous"
+        result=self.set_native_stream_flag(hits[0]["id"],["ADBE Layer Styles",match],"active",enabled,
+                                           comp_id=snapshot["composition"]["id"],dry_run=False)
+        return "ok" if result.get("ok") and result["value"]==enabled else "ERR:"+str(result.get("error","style not applied"))
 
     # ── 3D / Camera / Light ────────────────────────────────
 
@@ -4332,6 +4326,35 @@ return lines.join("\n");
 
     def _analyze_layer_pixels(self, layer_index: int, tolerance: int = 5,
                               time: float = -1, max_dimension: int = 32) -> Dict[str, Any]:
+        if "render_frames" in getattr(self,"health",{}).get("features",{}).get("nativeOperations",[]):
+            import base64
+            import zlib
+            import numpy as np
+            info=json.loads(self.run_jsx("""(function(i){var c=app.project.activeItem;
+                if(!(c instanceof CompItem)||i<1||i>c.numLayers)return "null";
+                var l=c.layer(i),g=l.property("ADBE Transform Group"),s=l.source;
+                if(!s||!(s instanceof FootageItem)||!(s.mainSource instanceof SolidSource)||!l.enabled||l.parent||l.threeDLayer||
+                   l.adjustmentLayer||l.hasTrackMatte||l.blendingMode!==BlendingMode.NORMAL||l.motionBlur||
+                   l.property("ADBE Mask Parade").numProperties||l.property("ADBE Effect Parade").numProperties||
+                   g.property("ADBE Opacity").numKeys||g.property("ADBE Opacity").expressionEnabled||g.property("ADBE Opacity").value!==100)
+                    return "null";
+                var t=%s<0?c.time:%s;if(t<l.inPoint||t>=l.outPoint)return "null";
+                var ps=["ADBE Anchor Point","ADBE Position","ADBE Scale","ADBE Rotate Z"];
+                for(var j=0;j<ps.length;j++){var p=g.property(ps[j]);if(p.isTimeVarying||(p.isSeparationLeader&&p.dimensionsSeparated))return "null";}
+                var a=l.sourcePointToComp([0,0]),b=l.sourcePointToComp([s.width,s.height]),r=g.property("ADBE Rotate Z").value;
+                if(r!==0||s.width!==c.width||s.height!==c.height||Math.abs(a[0])+Math.abs(a[1])+Math.abs(b[0]-c.width)+Math.abs(b[1]-c.height)>.001)return "null";
+                return JSON.stringify([c.id,l.id,t,c.width,c.height]);})(%s)"""%(float(time),float(time),int(layer_index))))
+            if info:
+                cid,lid,t,w,h=info
+                factor=min(16,max(1,(max(w,h)+max_dimension-1)//max(1,max_dimension)))
+                raw=self._native_request("render_frames",dict(comp_id=cid,layer_id=lid,times=[t],downsample=factor))
+                if not raw.get("ok"):raise RuntimeError(raw.get("error","layer analysis failed"))
+                frame=raw["frames"][0]
+                px=np.frombuffer(zlib.decompress(base64.b64decode(frame["rgbaZlib"])),dtype=np.uint8).reshape(frame["height"],frame["width"],4)
+                center=px[px.shape[0]//2,px.shape[1]//2].astype(int)
+                if center[3]==255 and np.all(px==center):
+                    return dict(uniform=True,rgba=center.tolist(),center_rgba=center.tolist(),avg_rgba=center.tolist(),alpha_min=255,
+                                alpha_max=255,width=frame["width"],height=frame["height"],video_active=True,backend="native-layer")
         setup_jsx = (
             '(function(){'
             'var comp=app.project.activeItem;'
@@ -4342,7 +4365,7 @@ return lines.join("\n");
             'for(var i=1;i<=comp.numLayers;i++){'
             '  var l=comp.layer(i);'
             '  var enabled=!!l.enabled;'
-            '  solos.push(enabled ? !!l.solo : null);'
+            '  solos.push({id:l.id,solo:enabled ? !!l.solo : null});'
             '  if(enabled){'
             '    if(i===target){'
             '      l.solo=true;'
@@ -4351,7 +4374,7 @@ return lines.join("\n");
             '    }'
             '  }'
             '}'
-            'return JSON.stringify({solo:solos,videoActive:!!comp.layer(target).enabled});'
+            'return JSON.stringify({compId:comp.id,solo:solos,videoActive:!!comp.layer(target).enabled});'
             '})()'
         )
         setup = json.loads(self.run_jsx(setup_jsx, timeout=30000))
@@ -4401,19 +4424,14 @@ return lines.join("\n");
         finally:
             restore_jsx = (
                 '(function(){'
-                'var comp=app.project.activeItem;'
-                'if(!comp||!(comp instanceof CompItem))return"no_comp";'
-                f'var solos={json.dumps(setup.get("solo", []))};'
-                'for(var i=1;i<=comp.numLayers&&i<=solos.length;i++){'
-                '  if(solos[i-1]!==null){comp.layer(i).solo=!!solos[i-1];}'
-                '}'
-                'return"ok";'
-                '})()'
+                f'var comp=app.project.itemByID({int(setup["compId"])});'
+                'if(!(comp instanceof CompItem))return "missing_comp";'
+                f'var states={json.dumps(setup.get("solo", []))};'
+                'for(var i=0;i<states.length;i++){var s=states[i],l=app.project.layerByID(s.id);'
+                'if(l&&l.containingComp.id===comp.id&&s.solo!==null&&l.solo!==s.solo)l.solo=s.solo;}return "ok";})()'
             )
-            try:
-                self.run_jsx(restore_jsx, timeout=30000)
-            except Exception:
-                pass
+            if self.run_jsx(restore_jsx,timeout=30000)!="ok":
+                raise RuntimeError("Could not restore the analyzed composition")
 
         pixel_info["video_active"] = bool(setup.get("videoActive"))
         return pixel_info
@@ -4663,7 +4681,9 @@ return lines.join("\n");
         req = urllib.request.Request(
             f"{self._base_url}/native",
             data=json.dumps(payload, ensure_ascii=True, allow_nan=False).encode("utf-8"),
-            headers={"Content-Type": "application/json; charset=utf-8"},
+            headers={"Content-Type": "application/json; charset=utf-8",
+                     "X-AE-Timeout-Ms":str(min(600000,max(self.timeout,120)*1000)),
+                     "X-AE-Wait-If-Busy-Ms":"300" if not operation.startswith("set_") and operation!="property_batch" else "0"},
         )
         try:
             with _local_urlopen(req, timeout=max(self.timeout, 120)) as response:
@@ -4701,6 +4721,59 @@ return lines.join("\n");
         """Read main/proxy paths and AE missing flags through the SDK; project-item pagination, no disk scan."""
         return self._native_request('footage_inventory', {'offset': offset, 'max_items': max_items,
                                     'include_proxy': include_proxy})
+
+    def get_view_session(self) -> dict:
+        """Capture the active comp, time, tool, layer selection, enabled and solo states."""
+        return json.loads(self.run_jsx("""(function(){var p=app.project,c=p.activeItem,rows=[];
+            if(!(c instanceof CompItem))throw Error("no active comp");
+            for(var i=1;i<=c.numLayers;i++){var l=c.layer(i);rows.push([l.id,l.selected,l.enabled,l.solo]);}
+            return JSON.stringify({project:p.file?p.file.fsName:null,rootId:p.rootFolder.id,compId:c.id,
+                time:c.time,tool:Number(app.toolType),layers:rows});})()"""))
+
+    def restore_view_session(self, state: dict) -> dict:
+        """Restore a captured session by stable IDs and skip layers no longer in the comp."""
+        payload=json.dumps(state,ensure_ascii=True,allow_nan=False)
+        return json.loads(self.run_jsx("""(function(q){var p=app.project,c=p.itemByID(q.compId),n=0;
+            if((p.file?p.file.fsName:null)!==q.project||p.rootFolder.id!==q.rootId||!(c instanceof CompItem))throw Error("session project changed");
+            if(!p.activeItem||p.activeItem.id!==c.id)c.openInViewer();
+            for(var i=0;i<q.layers.length;i++){var r=q.layers[i],l=p.layerByID(r[0]);if(!l||l.containingComp.id!==c.id)continue;
+                if(l.enabled!==r[2])l.enabled=r[2];if(l.solo!==r[3])l.solo=r[3];if(l.selected!==r[1])l.selected=r[1];n++;}
+            if(c.time!==q.time)c.time=q.time;if(Number(app.toolType)!==q.tool)app.toolType=q.tool;
+            return JSON.stringify({ok:true,restored:n,compId:c.id});})(%s)"""%payload))
+
+    def get_host_events(self, after: int = 0) -> dict:
+        """Read bounded host command and render callbacks even while the AE dispatcher is busy."""
+        if type(after) is not int or after<0:raise ValueError("invalid event cursor")
+        req=urllib.request.Request(f"{self._base_url}/events?after={after}")
+        with _local_urlopen(req,timeout=5) as response:return _read_bridge_response(response)
+
+    def set_native_stream_flag(self, layer_id: int, path: list, flag: str, value: bool,
+                               comp_id: int = 0, dry_run: bool = True) -> dict:
+        """Inspect or change the active eyeball or hidden flag on an existing property group."""
+        return self._native_request("set_stream_flag",dict(comp_id=comp_id,layer_id=layer_id,path=path,flag=flag,value=value,dry_run=dry_run))
+
+    def get_text_outlines(self, layer_id: int, comp_id: int = 0, time: float = 0) -> dict:
+        """Read glyph contours as layer-space vertices, incoming and outgoing tangents."""
+        return self._native_request("text_outlines",dict(layer_id=layer_id,comp_id=comp_id,time=time))
+
+    def get_audio_envelope(self, duration: float, start: float = 0, comp_id: int = 0, window_ms: int = 40) -> dict:
+        """Read mono RMS loudness and estimate onset candidates on the composition timeline."""
+        result=self._native_request("audio_envelope",dict(duration=duration,start=start,comp_id=comp_id,window_ms=window_ms))
+        if result.get("ok"):
+            from statistics import median
+            values=result["rms"]
+            hits=[]
+            for i in range(1,len(values)-1):
+                floor=median(values[max(0,i-max(3,400//window_ms)):i])
+                if values[i]>.015 and values[i]>max(1.5*floor,values[i-1]) and values[i]>=values[i+1]:
+                    t=start+i*window_ms/1000
+                    if not hits or t-hits[-1]>=.12:hits.append(t)
+            result["onsetCandidates"]=hits
+        return result
+
+    def get_native_keyframes_batch(self, targets: list, comp_id: int = 0, max_keys: int = 1000) -> dict:
+        """Read numeric keys, ease and tangents of multiple stable layer/property targets."""
+        return self._native_request("get_keyframes_batch",dict(targets=targets,comp_id=comp_id,max_keys=max_keys))
 
     def get_native_keyframes(self, layer_id: int, path: List[Union[str, int]], comp_id: int = 0,
                              start_index: int = 0, max_keys: int = 1000) -> dict:

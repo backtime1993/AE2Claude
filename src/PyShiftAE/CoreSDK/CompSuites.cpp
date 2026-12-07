@@ -288,7 +288,7 @@ if (comp == NULL) {
 
 	A_FpLong frameRate;
 	ERR(suites.CompSuite11()->AEGP_GetCompFramerate(comp, &frameRate));
-	float startTimeInSeconds = ConvertATimeToFloat(start, frameRate);  // Use the previously defined conversion function
+	float startTimeInSeconds = (!err && start.scale ? static_cast<double>(start.value)/start.scale : 0.0);  // Use the previously defined conversion function
 	Result<float> result(startTimeInSeconds, err);
 	return result;
 }
@@ -307,7 +307,7 @@ if (comp == NULL) {
 
 	A_FpLong frameRate;
 	ERR(suites.CompSuite11()->AEGP_GetCompFramerate(comp, &frameRate));
-	float durationInSeconds = ConvertATimeToFloat(duration, frameRate);  // Use the previously defined conversion function
+	float durationInSeconds = (!err && duration.scale ? static_cast<double>(duration.value)/duration.scale : 0.0);  // Use the previously defined conversion function
 	Result<float> result(durationInSeconds, err);
 	return result;
 }
@@ -446,7 +446,7 @@ if (comp == NULL) {
 	A_FpLong frameRate;
 	err = suites.CompSuite11()->AEGP_GetCompDisplayStartTime(comp, &startTime);
 	ERR(suites.CompSuite11()->AEGP_GetCompFramerate(comp, &frameRate));
-	float startTimeInSeconds = ConvertATimeToFloat(startTime, frameRate);  // Use the previously defined conversion function
+	float startTimeInSeconds = (!err && startTime.scale ? static_cast<double>(startTime.value)/startTime.scale : 0.0);  // Use the previously defined conversion function
 	Result<float> result(startTimeInSeconds, err);
 	return result;
 }
@@ -595,7 +595,7 @@ if (comp == NULL) {
 	err = suites.CompSuite11()->AEGP_GetCompFrameDuration(comp, &frameDuration);
 	A_FpLong frameRate;
 	ERR(suites.CompSuite11()->AEGP_GetCompFramerate(comp, &frameRate));
-	float frameDurationInSeconds = ConvertATimeToFloat(frameDuration, frameRate);  // Use the previously defined conversion function
+	float frameDurationInSeconds = (!err && frameDuration.scale ? static_cast<double>(frameDuration.value)/frameDuration.scale : 0.0);  // Use the previously defined conversion function
 
 	Result<float> result(frameDurationInSeconds, err);
 	return result;

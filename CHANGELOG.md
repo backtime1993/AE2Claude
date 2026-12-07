@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.0 · 2026-12-08
+
+- Added batched composition and layer previews, native downsampling and region-of-interest capture, separate source/preview artifacts, and external reference comparisons.
+- Added cross-layer authoring with stable references, one undo group, revision checks, watched-property diffs, text outlines, audio envelopes and render queue events.
+- Introduced a compact MCP discovery profile, bounded HTTP connection handling and native property reads. Removed the unused named-pipe listener and made effect discovery read-only.
+- [AE Beta acceptance, migration and limits](docs/AE2Claude-5.0.md).
+
 ## Unreleased — 2026-10-12
 
 - Added `ae2claude.skill/v1`: project/user/bundled Markdown discovery, strict

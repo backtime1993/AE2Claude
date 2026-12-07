@@ -1,3 +1,4 @@
+#include "CoreSDK/HostEvents.h"
 
 /*	
 	PyShiftAE.cpp
@@ -264,13 +265,14 @@ with open(__pyshiftae_alive_path, 'w', encoding='utf-8') as f:
 				WriteTextFile(cppErrorLogPath, "Unknown C++ exception\n");
 			}
 
+			py::object serverGlobals = py::none();
 			// Auto-start HTTP server for external communication
 			try {
 				const auto serverScript = ResolveServerScriptPath();
 				if (!serverScript.empty()) {
 					py::module_ sys = py::module_::import("sys");
 					sys.attr("path").attr("insert")(0, serverScript.parent_path().string());
-					py::module_::import("runpy").attr("run_path")(serverScript.string());
+					serverGlobals = py::module_::import("runpy").attr("run_path")(serverScript.string());
 				}
 				else {
 					AppendTextFile(cppErrorLogPath, "Server script not found next to plugin or build output.\n");
@@ -321,6 +323,8 @@ with open(__pyshiftae_alive_path, 'w', encoding='utf-8') as f:
 					}
 				}
 			}
+			if (!serverGlobals.is_none() && serverGlobals.contains("shutdown_bridge"))
+				serverGlobals["shutdown_bridge"]();
 	}
 	catch (const std::exception& e) {
 		std::cerr << "AE2Claude Python thread error: " << e.what() << std::endl;
@@ -334,6 +338,17 @@ with open(__pyshiftae_alive_path, 'w', encoding='utf-8') as f:
 	// Do NOT detach — DeathHook will join this thread for clean shutdown
 }
 
+static const AEGP_RenderQueueMonitorSuite1* renderMonitor=nullptr;
+static bool monitorRegistered=false;
+static AEGP_RQM_FunctionBlock1 monitorCallbacks={
+    [](AEGP_RQM_BasicData*,AEGP_RQM_SessionId j)->A_Err{HostEvents::add("render.started",j);return 0;},
+    [](AEGP_RQM_BasicData*,AEGP_RQM_SessionId j)->A_Err{HostEvents::add("render.ended",j);return 0;},
+    [](AEGP_RQM_BasicData*,AEGP_RQM_SessionId j,AEGP_RQM_ItemId i)->A_Err{HostEvents::add("render.item.started",j,i);return 0;},
+    [](AEGP_RQM_BasicData*,AEGP_RQM_SessionId j,AEGP_RQM_ItemId i,AEGP_RQM_FrameId f)->A_Err{HostEvents::add("render.frame",j,i,f);return 0;},
+    [](AEGP_RQM_BasicData*,AEGP_RQM_SessionId j,AEGP_RQM_ItemId i,AEGP_RQM_FinishedStatus s)->A_Err{HostEvents::add("render.item.ended",j,i,s);return 0;},
+    [](AEGP_RQM_BasicData*,AEGP_RQM_SessionId j,AEGP_RQM_ItemId i,A_Boolean e,AEGP_MemHandle)->A_Err{HostEvents::add(e?"render.error":"render.log",j,i);return 0;}
+};
+
 static A_Err
 DeathHook(
 	AEGP_GlobalRefcon	plugin_refconP,
@@ -341,6 +356,11 @@ DeathHook(
 {
 	A_Err	err			= A_Err_NONE;
 
+    if (renderMonitor) {
+        if(monitorRegistered)renderMonitor->AEGP_DeregisterListener(PyShiftAE,nullptr);
+        sP->ReleaseSuite(kAEGPRenderQueueMonitorSuite,kAEGPRenderQueueMonitorSuiteVersion1);
+        renderMonitor=nullptr;
+    }
 	// Signal the Python thread to exit
 	MessageQueue::getInstance().shutdown();
 	pythonThreadRunning = false;
@@ -386,6 +406,33 @@ UpdateMenuHook(
 static A_Err IdleHook(AEGP_GlobalRefcon plugin_refconP, AEGP_IdleRefcon refconP, A_long* max_sleepPL) {
 	A_Err err = A_Err_NONE;
 
+    // Some AE builds complete renders without calling RQM. While an events
+    // client is observing, record independently sampled host states. Indexes
+    // are one-based in these records and SDK handles never leave this idle.
+    static int64_t nextSample=0;
+    static std::vector<AEGP_RenderItemStatusType> previous;
+    const auto now=HostEvents::nowMs();
+    if(now<HostEvents::observeUntil.load() && now>=nextSample){
+        nextSample=now+300;
+        try {
+            auto queue=SuiteManager::GetInstance().GetSuiteHandler().RQItemSuite3();
+            A_long count=0;
+            if(!queue->AEGP_GetNumRQItems(&count) && count>=0){
+                count=(std::min)(count,A_long(512));
+                previous.resize(count,AEGP_RenderItemStatus_NONE);
+                for(A_long i=0;i<count;i++){
+                    AEGP_RQItemRefH ref=nullptr;
+                    AEGP_RenderItemStatusType status=AEGP_RenderItemStatus_NONE;
+                    if(queue->AEGP_GetRQItemByIndex(i,&ref) || queue->AEGP_GetRenderState(ref,&status))continue;
+                    if(status!=previous[i]){
+                        const char* kind=status==AEGP_RenderItemStatus_DONE?"render.item.done":
+                            status==AEGP_RenderItemStatus_ERR_STOPPED?"render.item.error":"render.item.state";
+                        HostEvents::add(kind,0,i+1,status);previous[i]=status;
+                    }
+                }
+            }
+        } catch (...) { /* Optional sampling must never disrupt AE's idle hook. */ }
+    }
 	MessageQueue::getInstance().drain();
 
 	if (max_sleepPL) {
@@ -412,6 +459,7 @@ CommandHook(
 	AEGP_SuiteHandler    suites(sP);
 	SuiteHelper<AEGP_PanelSuite1>	i_ps(sP);
 
+	HostEvents::add("command",0,0,command);
 	if (command == PyShift) {
 		std::cout << "PyShift Command Received" << std::endl;
 
@@ -514,6 +562,11 @@ EntryPointFunc(
 	const auto wakeIdle = suites.UtilitySuite6()->AEGP_CauseIdleRoutinesToBeCalled;
 	MessageQueue::getInstance().initialize([wakeIdle]() { wakeIdle(); });
 
+    const void* monitorSuite=nullptr;
+    if(!sP->AcquireSuite(kAEGPRenderQueueMonitorSuite,kAEGPRenderQueueMonitorSuiteVersion1,&monitorSuite)){
+        renderMonitor=static_cast<const AEGP_RenderQueueMonitorSuite1*>(monitorSuite);
+        if(renderMonitor)monitorRegistered=!renderMonitor->AEGP_RegisterListener(PyShiftAE,nullptr,&monitorCallbacks);
+    }
 	shouldExitPythonThread = false;
 	pythonThreadRunning = true;
 	startPythonThread(shouldExitPythonThread, scriptQueueMutex, scriptAddedCond, scriptExecutionQueue);

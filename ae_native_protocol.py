@@ -6,6 +6,13 @@ from typing import Any
 
 REVISION = "native-automation-20260926"
 OPERATIONS = {
+    "set_stream_flag":"native_set_stream_flag",
+    "audio_envelope":"native_audio_envelope",
+    "text_outlines":"native_text_outlines",
+    "render_frames": "native_render_frames",
+    "get_keyframes_batch": "native_get_keyframes_batch",
+    "property_batch": "native_agent_stream_batch",
+    "inspect_streams": "native_agent_inspect_streams",
     "snapshot": "native_snapshot",
     "sample_property": "native_sample_property",
     "sample_properties": "native_sample_properties",
@@ -24,6 +31,11 @@ BLEND_MODES = frozenset({"normal", "add", "multiply", "screen", "overlay", "diff
 def operation_contracts(available=None) -> dict:
     """Static discovery without starting AE. Availability comes from live health."""
     limits = {
+        "get_keyframes_batch": {"targets":128,"total_keys":16384},
+        "property_batch":{"operations":256}, "inspect_streams":{"nodes":4096},
+        "set_stream_flag":{"path":64},
+        "audio_envelope":{"seconds":120},"text_outlines":{"vertices":65536},
+        "render_frames": {"times": 16, "downsample": 16, "rawBytes": 33554432},
         "snapshot": {"max_items": 2000, "max_layers": 2000},
         "sample_property": {"times": 2048},
         "sample_properties": {"properties": 64, "times": 2048, "total_samples": 4096},
@@ -34,7 +46,7 @@ def operation_contracts(available=None) -> dict:
         "set_layer_controls": {"changes": 256},
         "layer_transforms": {"layer_ids": 64, "times": 64, "total_matrices": 1024},
     }
-    return {name: {"risk": "write" if name.startswith("set_") else "read", "limits": limits[name],
+    return {name: {"risk": "write" if name.startswith("set_") or name=="property_batch" else "read", "limits": limits[name],
                    "dispatches": 1, "dryRunDefault": True if name.startswith("set_") else None,
                    "undo": "single-group" if name.startswith("set_") else None}
             for name in OPERATIONS if available is None or name in available}
@@ -108,7 +120,60 @@ def normalize_request(operation: str, arguments: dict) -> dict:
     def take(name: str, default: Any = None) -> Any:
         return remaining.pop(name, default)
     result = {} if operation == "footage_inventory" else {"comp_id": _integer(take("comp_id", 0), "comp_id", 0, 2_147_483_647)}
-    if operation == "footage_inventory":
+    if operation=="set_stream_flag":
+        flag=take("flag")
+        if flag not in ("active","hidden"):raise ValueError("flag must be active or hidden")
+        result.update(layer_id=_integer(take("layer_id"),"layer_id",1,2147483647),path=_path(take("path")),flag=flag,
+                      value=_boolean(take("value"),"value"),dry_run=_boolean(take("dry_run",True),"dry_run"))
+    elif operation=="audio_envelope":
+        result.update(start=_time(take("start",0)),duration=_number(take("duration")),window_ms=_integer(take("window_ms",40),"window_ms",10,500))
+        if result["start"]<0 or not 0<result["duration"]<=120:raise ValueError("invalid audio interval")
+    elif operation=="text_outlines":
+        result.update(layer_id=_integer(take("layer_id"),"layer_id",1,2147483647),time=_time(take("time",0)))
+    elif operation in {"property_batch","inspect_streams"}:
+        selector=take("layer")
+        if not isinstance(selector,dict) or len(selector)!=1 or not set(selector)<={"id","index","name"}:
+            raise ValueError("one layer selector required")
+        key,value=next(iter(selector.items()))
+        if key=="name":
+            if not isinstance(value,str) or not value: raise ValueError("invalid layer name")
+        else: _integer(value,key,1,2147483647)
+        comp=result.pop("comp_id")
+        result["layer"]={key:value}
+        if operation=="property_batch":
+            ops=_list(take("operations"),"operations",256)
+            for row in ops:
+                if not isinstance(row,dict) or row.get("action") not in {"get","set"}:raise ValueError("invalid operation")
+                _path(row.get("path"))
+                if row.get("time") is not None:_time(row["time"])
+                if row["action"]=="set":
+                    v=row.get("value")
+                    for x in (v if isinstance(v,list) else [v]):_number(x)
+            result["operations"]=ops
+            _write_options(take,result,"AE2Claude Property Batch")
+            result["fail_fast"]=_boolean(take("fail_fast",True),"fail_fast")
+        else:
+            path=take("path",[])
+            result.update(path=_path(path) if path else [],max_depth=_integer(take("max_depth",3),"max_depth",1,16),max_nodes=_integer(take("max_nodes",512),"max_nodes",1,4096))
+        result["comp_id"]=comp
+    elif operation=="get_keyframes_batch":
+        targets=_list(take("targets"),"targets",128)
+        result["targets"]=[{"layer_id":_integer(p["layer_id"],"layer_id",1,2147483647),"path":_path(p["path"])} for p in targets]
+        result["max_keys"]=_integer(take("max_keys",1000),"max_keys",1,4096)
+    elif operation == "render_frames":
+        samples = take("times", [])
+        roi = take("roi", [])
+        if not isinstance(samples, list) or len(samples) > 16:
+            raise ValueError("times must contain at most 16 seconds")
+        if not isinstance(roi, list) or len(roi) not in (0, 4):
+            raise ValueError("roi requires [left,top,right,bottom]")
+        result.update(times=[_time(t) for t in samples],display=_boolean(take("display",False),"display"),
+                      downsample=_integer(take("downsample", 1), "downsample", 1, 16),
+                      layer_id=_integer(take("layer_id", 0), "layer_id", 0, 2147483647),
+                      roi=[_integer(v,"roi",0,30000) for v in roi])
+        if any(t < 0 for t in result["times"]) or roi and (roi[0]>=roi[2] or roi[1]>=roi[3] or result["layer_id"] or result["downsample"]!=1):
+            raise ValueError("invalid render time or region")
+    elif operation == "footage_inventory":
         result.update(offset=_integer(take("offset", 0), "offset", 0, 100000),
                       max_items=_integer(take("max_items", 500), "max_items", 1, 2000),
                       include_proxy=_boolean(take("include_proxy", True), "include_proxy"))

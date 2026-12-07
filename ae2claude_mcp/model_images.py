@@ -12,13 +12,14 @@ MAX_SIDE = 1600
 MAX_BYTES = 750_000  # Encoded bytes; base64 is at most 1 MB per image.
 
 
-def prepare_image(path: str, crop: list[int] | None = None) -> dict[str, Any]:
+def prepare_image(path: str, crop: list[int] | None = None, *, pixels=None) -> dict[str, Any]:
     """Create an 8-bit WebP overview or source-pixel crop without changing source."""
     from PIL import Image, ImageOps
-    from .previews import preview_root, prune_previews
+    from .previews import preview_root, prune_if_due
 
     source = Path(path).expanduser().resolve(strict=True)
-    with Image.open(source) as opened:
+    from contextlib import nullcontext
+    with (nullcontext(pixels) if pixels is not None else Image.open(source)) as opened:
         if getattr(opened, "n_frames", 1) != 1:
             raise ValueError("Use a single still frame; animated/multipage images are not accepted")
         oriented = ImageOps.exif_transpose(opened)
@@ -51,7 +52,7 @@ def prepare_image(path: str, crop: list[int] | None = None) -> dict[str, Any]:
             image.thumbnail((side, side), Image.Resampling.LANCZOS)
             continue
         break
-    prune_previews()
+    prune_if_due()
     output = preview_root() / f"model-{uuid.uuid4().hex}.webp"
     output.write_bytes(data)
     return {

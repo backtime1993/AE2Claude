@@ -5,6 +5,7 @@ import inspect
 import types
 from typing import Any, get_args, get_origin
 
+from .production import option_schemas
 from ae_bridge import AEBridge
 from ae_native_protocol import operation_contracts
 
@@ -145,6 +146,7 @@ def capabilities(query: str = "", category: str = "") -> dict[str, Any]:
             },
             "fallback": {"name": "jsx-single-dispatch", "types": ["ae-scriptable"]},
         },
+        "productionActions":option_schemas(),
         "nativeOperations": operation_contracts(),
         "methodCount": len(methods),
         "methods": methods,

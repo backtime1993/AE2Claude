@@ -4,20 +4,19 @@ import io
 import hashlib
 import json
 import sys
+import socket
 import threading
 import time
 from functools import wraps
-from socketserver import ThreadingMixIn
+from concurrent.futures import ThreadPoolExecutor
 import traceback
-from multiprocessing.connection import Listener
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
 from ae_bridge import installed_bridge_port
 
 _AE_PORT = installed_bridge_port(__file__)
-_AE_PIPE = r"\\.\pipe\PyShiftAEBridge2025" if _AE_PORT == 18925 else r"\\.\pipe\PyShiftAEBridge"
-BRIDGE_VERSION = "4.5.0"
+BRIDGE_VERSION = "5.0.0"
 _JSX_ERROR_KEY = "__ae2claude_error__"
 _EXECUTION_LOCK = threading.Lock()
 _EXECUTION_STATE = {"startedAt": None, "completed": 0, "busyRejected": 0}
@@ -27,7 +26,8 @@ _MAX_REQUEST_BYTES = 2 * 1024 * 1024
 def _serialized(operation):
     @wraps(operation)
     def guarded(*args, **kwargs):
-        if not _EXECUTION_LOCK.acquire(blocking=False):
+        wait = kwargs.pop("wait_if_busy_ms", 0)
+        if not _EXECUTION_LOCK.acquire(timeout=wait / 1000):
             _EXECUTION_STATE["busyRejected"] += 1
             return {"ok": False, "kind": "busy", "error": "AE bridge is executing another operation",
                     "outcome": "not_started", "retrySafe": True}
@@ -98,7 +98,7 @@ def _health_payload():
         "python_version": sys.version.split()[0],
         "plugin_artifact": dict(_PLUGIN_ARTIFACT),
         "port": _AE_PORT,
-        "pipe": _AE_PIPE,
+        "pipe": None,
         "transports": {
             "http": _TRANSPORT_STATE["http"],
             "pipe": _TRANSPORT_STATE["pipe"],
@@ -116,7 +116,7 @@ def _health_payload():
 
 
 @_serialized
-def _execute_native(request):
+def _execute_native(request, timeout_ms=120000):
     """Allowlisted JSON requests share the same busy gate as Python and JSX."""
     from ae_native_protocol import OPERATIONS, normalize_request
     try:
@@ -132,7 +132,17 @@ def _execute_native(request):
         return {"ok": False, "kind": "native_validation", "error": str(exc),
                 "outcome": "not_started", "retrySafe": True}
     try:
-        return {"ok": True, "result": function(**arguments)}
+        if hasattr(psc, "native_set_dispatch_deadline"):
+            psc.native_set_dispatch_deadline(timeout_ms)
+        if operation in {"property_batch","inspect_streams"}:
+            arguments["layer"] = dict(arguments["layer"], comp_id=arguments.pop("comp_id"))
+        result = function(**arguments)
+        if operation == "render_frames":
+            import base64
+            import zlib
+            for frame in result["frames"]:
+                frame["rgbaZlib"] = base64.b64encode(zlib.compress(frame.pop("rgba"), 1)).decode("ascii")
+        return {"ok": True, "result": result}
     except Exception as exc:
         # A timeout or commit failure is not proof that a write did not happen.
         not_started = "outcome=not_started" in str(exc)
@@ -186,44 +196,6 @@ def _execute_code(source, prefer_exec=False):
     return response
 
 
-def _handle_request(payload):
-    if isinstance(payload, str):
-        return _execute_code(payload)
-
-    if not isinstance(payload, dict):
-        return {
-            "ok": False,
-            "error": f"Unsupported payload type: {type(payload).__name__}",
-        }
-
-    action = payload.get("action", "eval")
-    if action == "health":
-        return _health_payload()
-
-    code = payload.get("code", "")
-    if not code:
-        return {"ok": False, "error": "Missing 'code' in request"}
-
-    return _execute_code(code, prefer_exec=(action == "exec"))
-
-
-def _serve_pipe(listener):
-    while True:
-        conn = listener.accept()
-        try:
-            payload = conn.recv()
-            conn.send(_handle_request(payload))
-        except EOFError:
-            pass
-        except Exception:
-            try:
-                conn.send({"ok": False, "error": traceback.format_exc()})
-            except Exception:
-                pass
-        finally:
-            conn.close()
-
-
 @_serialized
 def _execute_jsx(script, timeout_ms=120000):
     """Execute ExtendScript via AEGP_ExecuteScript and return result."""
@@ -265,14 +237,20 @@ def _execute_jsx(script, timeout_ms=120000):
 
 
 class _AEHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     def setup(self):
         super().setup()
         self.connection.settimeout(5)
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
     def _respond(self, payload, status=200):
         data = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+        if status >= 400:
+            self.close_connection = True
         try:
             self.send_response(status)
+            if self.close_connection:
+                self.send_header("Connection", "close")
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -293,6 +271,12 @@ class _AEHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def handle_one_request(self):
+        if getattr(self.server,"stopping",False):
+            self.close_connection=True
+            return
+        super().handle_one_request()
+
     def do_POST(self):
         if not self._trusted_local_request():
             return
@@ -312,16 +296,26 @@ class _AEHandler(BaseHTTPRequestHandler):
                 raise ValueError("incomplete_body")
             body = raw.decode("utf-8")
             timeout_ms = int(self.headers.get("X-AE-Timeout-Ms", "120000"))
+            wait = int(self.headers.get("X-AE-Wait-If-Busy-Ms", "0"))
+            if not 1 <= timeout_ms <= 600000 or not 0 <= wait <= min(1000, timeout_ms):
+                raise ValueError("invalid timeout or busy wait")
             if path == "/native":
-                response = _execute_native(json.loads(body))
+                response = _execute_native(json.loads(body), timeout_ms=timeout_ms, wait_if_busy_ms=wait)
             else:
-                response = _execute_jsx(body, timeout_ms) if path == "/jsx" else _execute_code(body)
+                response = _execute_jsx(body, timeout_ms, wait_if_busy_ms=wait) if path == "/jsx" else _execute_code(body, wait_if_busy_ms=wait)
             self._respond(response)
         except (ValueError, UnicodeError, OSError) as exc:
             self._respond({"ok": False, "error": str(exc), "outcome": "not_started"}, 400)
 
     def do_GET(self):
         if not self._trusted_local_request():
+            return
+        if self.path.startswith("/events?after=") and callable(getattr(psc,"host_events",None)):
+            try:
+                after=int(self.path.split("=",1)[1])
+                if not 0<=after<2**63:raise ValueError("invalid event cursor")
+                self._respond({"ok":True,"events":psc.host_events(after)})
+            except ValueError as exc:self._respond({"ok":False,"error":str(exc)},400)
             return
         if self.path.rstrip("/") not in {"", "/health"}:
             self._respond({"ok": False, "error": "unknown_endpoint"}, 404)
@@ -332,15 +326,16 @@ class _AEHandler(BaseHTTPRequestHandler):
         pass
 
 
-class _AEHTTPServer(ThreadingMixIn, HTTPServer):
+class _AEHTTPServer(HTTPServer):
     """Bounded transport concurrency; AE/Python execution is still serialized."""
     allow_reuse_address = True
     request_queue_size = 64
-    daemon_threads = True
-    block_on_close = False
+    daemon_threads = False
+    block_on_close = True
 
     def __init__(self, *args, **kwargs):
         self._slots = threading.BoundedSemaphore(16)
+        self._workers = ThreadPoolExecutor(max_workers=16,thread_name_prefix="AE-http")
         super().__init__(*args, **kwargs)
 
     def process_request(self, request, client_address):
@@ -348,16 +343,24 @@ class _AEHTTPServer(ThreadingMixIn, HTTPServer):
             self.shutdown_request(request)
             return
         try:
-            super().process_request(request, client_address)
+            self._workers.submit(self.process_request_thread,request,client_address)
         except Exception:
             self._slots.release()
             raise
 
     def process_request_thread(self, request, client_address):
         try:
-            super().process_request_thread(request, client_address)
+            self.finish_request(request,client_address)
+        except Exception:
+            self.handle_error(request,client_address)
         finally:
+            self.shutdown_request(request)
             self._slots.release()
+
+    def server_close(self):
+        self.stopping=True
+        super().server_close()
+        self._workers.shutdown(wait=True)
 
 
 # Importing this module in tests/CLI must never occupy the live AE ports.
@@ -368,12 +371,14 @@ if psc is not None:
         _TRANSPORT_ERRORS["http"] = traceback.format_exc()
     else:
         _TRANSPORT_STATE["http"] = True
-        threading.Thread(target=_srv.serve_forever, daemon=True).start()
+        _http_thread = threading.Thread(target=_srv.serve_forever, kwargs={"poll_interval": .1}, daemon=True)
+        _http_thread.start()
 
-    try:
-        _pipe_listener = Listener(_AE_PIPE, family="AF_PIPE")
-    except Exception:
-        _TRANSPORT_ERRORS["pipe"] = traceback.format_exc()
-    else:
-        _TRANSPORT_STATE["pipe"] = True
-        threading.Thread(target=_serve_pipe, args=(_pipe_listener,), daemon=True).start()
+
+def shutdown_bridge():
+    if _TRANSPORT_STATE["http"]:
+        _srv.stopping=True
+        _srv.shutdown()
+        _srv.server_close()
+        _http_thread.join()
+        _TRANSPORT_STATE["http"] = False

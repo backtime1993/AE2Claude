@@ -5,6 +5,8 @@ import inspect
 import json
 import os
 import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -130,10 +132,19 @@ def require_enabled() -> None:
         )
 
 
-def bridge() -> AEBridge:
+_session = threading.local()
+
+
+def bridge(*, fresh: bool = False) -> AEBridge:
     port = int(os.environ.get("AE2CLAUDE_PORT", "18889"))
     timeout = int(os.environ.get("AE2CLAUDE_TIMEOUT", "30"))
-    return AEBridge(port=port, timeout=timeout)
+    cached = getattr(_session, "client", None)
+    if (fresh or cached is None or (cached.port, cached.timeout) != (port, timeout)
+            or time.monotonic() >= _session.expires):
+        cached = AEBridge(port=port, timeout=timeout)
+        _session.client = cached
+        _session.expires = time.monotonic() + 5
+    return cached
 
 
 def public_bridge_methods() -> list[str]:

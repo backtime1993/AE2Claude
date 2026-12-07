@@ -122,16 +122,21 @@ class PreviewDeadlineTests(unittest.TestCase):
     def test_native_read_spends_the_same_budget_as_png_wait(self):
         from ae2claude_mcp import previews
         from unittest.mock import Mock
-        bridge=Mock()
-        bridge.run_jsx.return_value=json.dumps({"ok":True})
+        bridge = Mock()
+        clock = Mock(return_value=0.0)
+
+        def slow_render(*args, **kwargs):
+            clock.return_value = 2.0
+            return json.dumps({"ok": True})
+
+        bridge.run_jsx.side_effect = slow_render
         with tempfile.TemporaryDirectory() as directory:
-            with patch.dict(os.environ, {"AE2CLAUDE_PREVIEW_ROOT":directory}):
-                with patch.object(previews,'prune_previews'):
-                    with patch.object(previews.time,'monotonic',side_effect=[0,2]):
-                        with patch.object(previews,'_wait_for_complete_file') as wait:
-                            with self.assertRaises(TimeoutError):
-                                previews.render_preview(bridge,timeout_ms=100)
-                        wait.assert_not_called()
+            with patch.dict(os.environ, {"AE2CLAUDE_PREVIEW_ROOT": directory}), \
+                 patch.object(previews.time, "monotonic", clock), \
+                 patch.object(previews, "_wait_for_complete_file") as wait:
+                with self.assertRaises(TimeoutError):
+                    previews.render_preview(bridge, timeout_ms=100)
+                wait.assert_not_called()
         self.assertEqual(bridge.run_jsx.call_count,1)
 
     def test_invalid_deadline_never_dispatches(self):

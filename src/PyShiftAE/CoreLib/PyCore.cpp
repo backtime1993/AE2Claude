@@ -1,3 +1,4 @@
+#include <variant>
 #include "PyCore.h"
 #include "../CoreSDK/CompSuites.h"
 #include "../CoreSDK/LayerSuites.h"
@@ -23,6 +24,9 @@ Result<std::vector<AEGP_CollectionItemV2>> GetCompSelectionItems(Result<AEGP_Com
 Result<int> getStreamDepth(Result<AEGP_StreamRefH> streamH);
 Result<int> getUniqueStreamID(Result<AEGP_StreamRefH> streamH);
 Result<AEGP_StreamRefH> getNewParentStreamRef(Result<AEGP_StreamRefH> streamH);
+
+int nativeDispatchTimeout();
+AEGP_LayerH resolveAgentTarget(int,int,int,const std::string&,A_Time*);
 
 namespace {
     A_Time streamTime(double seconds)
@@ -995,7 +999,7 @@ void bindStreamUtils(py::module_& m)
     // Agent-facing generic property batch. The whole batch is one idle-hook
     // message, so AE suite calls never bounce repeatedly between the Python
     // worker and the main thread.
-    m.def("agent_stream_batch", [](std::shared_ptr<Layer> layer,
+    auto agent_stream_batch = [](py::object layer,
                                      const py::list& pyOperations,
                                      bool dryRun,
                                      const std::string& undoName,
@@ -1047,12 +1051,28 @@ void bindStreamUtils(py::module_& m)
         }
 
         std::vector<AgentStreamResult> results;
+        const bool byRef=py::isinstance<py::dict>(layer);
+        int comp=0,id=0,index=0;
+        std::string name;
+        Result<AEGP_LayerH> handle{};
+        if(byRef) {
+            auto ref=layer.cast<py::dict>();
+            if(ref.contains("comp_id"))comp=ref["comp_id"].cast<int>();
+            if(ref.contains("id"))id=ref["id"].cast<int>();
+            if(ref.contains("index"))index=ref["index"].cast<int>();
+            if(ref.contains("name"))name=ref["name"].cast<std::string>();
+        } else handle=layer.cast<std::shared_ptr<Layer>>()->getLayerHandle();
         {
             py::gil_scoped_release release;
-            auto message = enqueueSyncTaskQuiet(
-                executeAgentStreamBatchDirect,
-                layer->getLayerHandle(), operations, dryRun, undoName, failFast);
-            message->wait();
+            auto message=enqueueSyncTaskQuiet([=](){
+                auto target=handle;
+                A_Time time{};
+                if(byRef)target=Result<AEGP_LayerH>(resolveAgentTarget(comp,id,index,name,&time),A_Err_NONE);
+                auto ops=operations;
+                if(byRef)for(auto& op:ops)if(op.action=="get" && !op.hasTime){op.time=time;op.hasTime=true;}
+                return executeAgentStreamBatchDirect(target,ops, dryRun, undoName, failFast);
+            });
+            message->waitFor(std::chrono::milliseconds(nativeDispatchTimeout()));
             results = message->getResult();
         }
 
@@ -1083,12 +1103,15 @@ void bindStreamUtils(py::module_& m)
         response["operationCount"] = static_cast<int>(operations.size());
         response["results"] = pyResults;
         return response;
-    }, py::arg("layer"), py::arg("operations"), py::arg("dry_run") = false,
+    };
+    m.def("agent_stream_batch", agent_stream_batch, py::arg("layer"), py::arg("operations"), py::arg("dry_run") = false,
+       py::arg("undo_name") = "AE2Claude Agent Batch", py::arg("fail_fast") = true);
+    m.def("native_agent_stream_batch", agent_stream_batch, py::arg("layer"), py::arg("operations"), py::arg("dry_run") = false,
        py::arg("undo_name") = "AE2Claude Agent Batch", py::arg("fail_fast") = true);
 
     // Breadth-first property discovery with stable matchName/index paths. Like
     // agent_stream_batch, the complete traversal occupies one main-thread task.
-    m.def("agent_inspect_streams", [](std::shared_ptr<Layer> layer,
+    auto agent_inspect_streams = [](py::object layer,
                                        py::iterable path,
                                        int maxDepth,
                                        int maxNodes) -> py::dict {
@@ -1096,12 +1119,26 @@ void bindStreamUtils(py::module_& m)
         maxDepth = (std::max)(1, (std::min)(maxDepth, 16));
         maxNodes = (std::max)(1, (std::min)(maxNodes, 4096));
         std::vector<AgentStreamInfo> infos;
+        const bool byRef=py::isinstance<py::dict>(layer);
+        int comp=0,id=0,index=0;
+        std::string name;
+        Result<AEGP_LayerH> handle{};
+        if(byRef) {
+            auto ref=layer.cast<py::dict>();
+            if(ref.contains("comp_id"))comp=ref["comp_id"].cast<int>();
+            if(ref.contains("id"))id=ref["id"].cast<int>();
+            if(ref.contains("index"))index=ref["index"].cast<int>();
+            if(ref.contains("name"))name=ref["name"].cast<std::string>();
+        } else handle=layer.cast<std::shared_ptr<Layer>>()->getLayerHandle();
         {
             py::gil_scoped_release release;
-            auto message = enqueueSyncTaskQuiet(
-                inspectAgentStreamsDirect,
-                layer->getLayerHandle(), steps, maxDepth, maxNodes);
-            message->wait();
+            auto message=enqueueSyncTaskQuiet([=](){
+                auto target=handle;
+                A_Time time{};
+                if(byRef)target=Result<AEGP_LayerH>(resolveAgentTarget(comp,id,index,name,&time),A_Err_NONE);
+                return inspectAgentStreamsDirect(target,steps, maxDepth, maxNodes);
+            });
+            message->waitFor(std::chrono::milliseconds(nativeDispatchTimeout()));
             infos = message->getResult();
         }
 
@@ -1133,7 +1170,10 @@ void bindStreamUtils(py::module_& m)
         response["truncated"] = static_cast<int>(infos.size()) >= maxNodes;
         response["streams"] = streams;
         return response;
-    }, py::arg("layer"), py::arg("path") = py::list(),
+    };
+    m.def("agent_inspect_streams", agent_inspect_streams, py::arg("layer"), py::arg("path") = py::list(),
+       py::arg("max_depth") = 3, py::arg("max_nodes") = 512);
+    m.def("native_agent_inspect_streams", agent_inspect_streams, py::arg("layer"), py::arg("path") = py::list(),
        py::arg("max_depth") = 3, py::arg("max_nodes") = 512);
 
     // Enable a Layer Style by navigating: layer root → "ADBE Layer Styles" → style matchname
@@ -2677,24 +2717,25 @@ void bindStreamUtils(py::module_& m)
        py::call_guard<py::gil_scoped_release>());
 
     // ── Get footage num files (for sequences) ──
-    m.def("get_footage_num_files", [](std::shared_ptr<Item> item) -> py::object {
+    m.def("get_footage_num_files", [](std::shared_ptr<Item> item) -> std::variant<int, std::vector<int>> {
         auto itemH = item->getItemHandle();
 
         auto& typeMsg = enqueueSyncTaskQuiet(getItemType, itemH);
         typeMsg->wait();
         auto itemType = typeMsg->getResult();
         if (itemType.error != A_Err_NONE || itemType.value != AEGP_ItemType_FOOTAGE)
-            return py::cast(-1);
+            return -1;
 
         auto& msg1 = enqueueSyncTaskQuiet(GetMainFootageFromItem, itemH);
         msg1->wait();
         auto footageH = msg1->getResult();
-        if (footageH.error != A_Err_NONE) return py::cast(-1);
+        if (footageH.error != A_Err_NONE) return -1;
 
         auto& msg2 = enqueueSyncTaskQuiet(GetFootageNumFiles, footageH);
         msg2->wait();
         auto result = msg2->getResult();
-        return py::cast(std::vector<int>{result.value.first, result.value.second});
+        if (result.error != A_Err_NONE) return -1;
+        return std::vector<int>{result.value.first, result.value.second};
     }, py::arg("item"),
        py::call_guard<py::gil_scoped_release>());
 

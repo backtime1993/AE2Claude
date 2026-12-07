@@ -112,7 +112,7 @@ class LocalOriginTests(unittest.TestCase):
     def test_native_clients_work_without_cors_headers(self):
         with patch.object(native, '_execute_code', return_value={'ok':True,'result':'42'}) as execute:
             self.assertEqual(self.request(), (200, {'ok':True,'result':'42'}))
-            execute.assert_called_once_with('6*7')
+            execute.assert_called_once_with('6*7', wait_if_busy_ms=0)
 
     def test_transfer_encoding_is_rejected_before_execution(self):
         with patch.object(native, '_execute_code') as execute:
