@@ -78,3 +78,7 @@ panel to reload (panel JS is not hot-reloaded).
 `client/main.js` loads `koffi` from local `node_modules` and defines an `INPUT`
 struct that matches Windows x64 layout. Mouse clicks use `MOUSEEVENTF_ABSOLUTE`
 over the virtual desktop — caller must pass physical screen pixels.
+
+## Pin calibration diagnostics
+
+Layer calibration compares the visible and hidden frames in memory. To keep both desktop screenshots for local troubleshooting, set `AE2CLAUDE_PIN_DIAGNOSTICS_DIR` to your chosen directory for that run.

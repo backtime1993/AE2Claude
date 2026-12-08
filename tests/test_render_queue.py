@@ -44,12 +44,45 @@ var app={project:{renderQueue:rq}};'''.replace('RENDERING', json.dumps(rendering
 
     def test_output_escaping_template_order_and_reference_refresh(self):
         setup = '''var events=[];var old={applyTemplate:function(t){events.push(t)}};
-var current={setSettings:function(s){events.push(s['Output File Info']['Full Flat Path'])}};var calls=0;
+var current={setSettings:function(s){
+var path=s['Output File Info']['Full Flat Path'];events.push(path);this.file=new File(path);
+}};var calls=0;
 var ri={outputModule:function(){return ++calls===1?old:current}};
 var app={project:{renderQueue:{rendering:false,item:function(){return ri}}}};
-function File(p){this.path=p}'''
+function File(p){this.fsName=p}'''
         result = self.evaluate('set_render_output', setup, 1, 'C:/测试/a"b.mp4', 'a"b\\c')
         self.assertEqual(result, {'result':'ok','events':['a"b\\c','C:/测试/a"b.mp4']})
+
+    def test_existing_path_mismatch_disables_item(self):
+        setup = '''var events=[];var $={os:'Windows'};
+function File(path){this.fsName=path}
+var om={file:new File('C:/原目录/original.png'),setSettings:function(s){this.file=new File('C:/wrong/序列_[#####].png')}};
+var ri={outputModule:function(){return om}};
+Object.defineProperty(ri,'render',{get:function(){return true},set:function(value){events.push(value)}});
+var app={project:{renderQueue:{rendering:false,item:function(){return ri}}}};'''
+        expected = 'C:/原目录/序列_[#####].png'
+        result = self.evaluate('set_render_output', setup, 3, expected)
+        code, detail = result['error'].split(': ', 1)
+        self.assertEqual(code, 'render_output_path_mismatch')
+        self.assertEqual(json.loads(detail), {
+            'queueIndex': 3, 'expectedPath': expected, 'actualPath': 'C:/wrong/序列_[#####].png',
+        })
+        self.assertEqual(result['events'], [False])
+
+    def test_add_rejects_corrupt_unicode_and_removes_only_new_item(self):
+        setup = '''var events=[];function CompItem(){};var c=new CompItem();
+function File(path){this.fsName=path}
+var om={file:new File('C:/out/original.mov'),setSettings:function(s){this.file=new File('C:/out/??.mov')}};
+var ri={outputModule:function(){return om},remove:function(){events.push('remove-new')}};
+var rq={numItems:8,rendering:false,items:{add:function(){return ri}}};
+var app={project:{activeItem:c,renderQueue:rq}};'''
+        result = self.evaluate('add_to_render_queue', setup, output_path='C:/out/中文.mov')
+        code, detail = result['error'].split(': ', 1)
+        self.assertEqual(code, 'render_output_path_mismatch')
+        self.assertEqual(json.loads(detail), {
+            'queueIndex': 8, 'expectedPath': 'C:/out/中文.mov', 'actualPath': 'C:/out/??.mov',
+        })
+        self.assertEqual(result['events'], ['remove-new'])
 
     def test_failed_add_removes_only_new_item(self):
         setup = '''var events=[];function CompItem(){};var c=new CompItem();
