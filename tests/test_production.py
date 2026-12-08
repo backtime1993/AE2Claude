@@ -51,17 +51,17 @@ var app={project:{rootFolder:root,numItems:2,item:function(i){return [a,b][i-1]}
         self.assertTrue(out['ok'],out)
         self.assertEqual([x['parentId'] for x in out['result']],[2,0])
 
-    def render_host(self, disk=(), queued=()):
-        return '''var events=[],disk=DISK,queued=QUEUED;var $={os:'Windows'};
+    def render_host(self, disk=(), queued=(), remapped_path=None):
+        return '''var events=[],disk=DISK,queued=QUEUED,remapped=REMAPPED;var $={os:'Windows'};
 function CompItem(){};var c=new CompItem();c.id=1;c.name='Clip';
 function File(path){this.fsName=path;this.exists=disk.indexOf(path)>=0;this.name=path.split('/').pop();
 this.parent={exists:true,fsName:'C:/out',getFiles:function(){return disk.map(function(p){return new File(p)})}}}
-function output(path){return {file:new File(path),setSettings:function(s){this.file=new File(s['Output File Info']['Full Flat Path'].replace(/\\.mov$/,'.mp4'))}}}
+function output(path){return {file:new File(path),setSettings:function(s){this.file=new File(remapped||s['Output File Info']['Full Flat Path'].replace(/\\.mov$/,'.mp4'))}}}
 var items=queued.map(function(p){var om=output(p);return {render:true,numOutputModules:1,outputModule:function(){return om}}});
 var rq={rendering:false,item:function(i){return items[i-1]},items:{add:function(){events.push('add');var om=output('C:/out/Clip.mp4');var ri={render:true,numOutputModules:1,outputModule:function(){return om},remove:function(){items.splice(items.indexOf(ri),1);events.push('remove-new')}};items.push(ri);return ri}}};
 Object.defineProperty(rq,'numItems',{get:function(){return items.length}});
 var app={project:{activeItem:c,file:{parent:{fsName:'C:/out'}},renderQueue:rq},beginUndoGroup:function(){},endUndoGroup:function(){}};
-'''.replace('DISK',json.dumps(disk)).replace('QUEUED',json.dumps(queued))
+'''.replace('DISK',json.dumps(disk)).replace('QUEUED',json.dumps(queued)).replace('REMAPPED',json.dumps(remapped_path))
 
     def test_pending_output_collision_rejected_after_template_extension(self):
         out=self.evaluate('render_output',{'output_path':'C:/out/Clip.mov'},self.render_host(queued=['C:/out/clip.mp4']),False)
@@ -75,6 +75,37 @@ var app={project:{activeItem:c,file:{parent:{fsName:'C:/out'}},renderQueue:rq},b
                 out=self.evaluate('render_output',{},self.render_host(disk,queued),False)['result']
                 self.assertTrue(out['ok'],out)
                 self.assertEqual(out['result']['path'],'C:/out/Clip_1.mp4')
+
+    def test_render_output_rejects_filename_change_and_removes_only_new_item(self):
+        expected = 'C:/out/验收_[#####].png'
+        actual = 'C:/out/验收_[####].png'
+        host = self.render_host(queued=['C:/out/existing.mp4'], remapped_path=actual)
+        out = self.evaluate('render_output', {'output_path': expected}, host, False)
+        self.assertFalse(out['result']['ok'], out)
+        code, detail = out['result']['error'].removeprefix('Error: ').split(': ', 1)
+        self.assertEqual(code, 'render_output_path_mismatch')
+        self.assertEqual(json.loads(detail), {
+            'queueIndex': 2, 'expectedPath': expected, 'actualPath': actual,
+        })
+        self.assertEqual(out['events'], ['add', 'remove-new'])
+
+    def test_extension_substitution_cannot_drop_trailing_frame_token(self):
+        out = self.evaluate('render_output', {'output_path': 'C:/out/Clip.[#####]'},
+                            self.render_host(remapped_path='C:/out/Clip.mp4'), False)
+        self.assertIn('render_output_path_mismatch', out['result']['error'])
+        self.assertEqual(out['events'], ['add', 'remove-new'])
+
+    def test_empty_output_module_confirms_extension_and_restores_requested_file(self):
+        host = self.render_host().replace("file:new File(path),setSettings", "file:null,setSettings")
+        host = host.replace(r"/\.mov$/", r"/\.[^.]+$/")
+        out = self.evaluate('render_output', {'output_path': 'C:/out/clip.mov'}, host, False)
+        self.assertTrue(out['result']['ok'], out)
+        self.assertEqual(out['result']['result']['path'], 'C:/out/clip.mp4')
+
+        fixed = host.replace("remapped=null", "remapped='C:/out/clip.mp4'")
+        out = self.evaluate('render_output', {'output_path': 'C:/out/clip.mov'}, fixed, False)
+        self.assertIn('render_output_path_mismatch', out['result']['error'])
+        self.assertEqual(out['events'], ['add', 'remove-new'])
 
     def test_sequence_existing_frames_rejected(self):
         out=self.evaluate('render_output',{'output_path':'C:/out/frame_[#####].png'},self.render_host(disk=['C:/out/frame_00001.png']),False)

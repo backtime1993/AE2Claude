@@ -41,7 +41,7 @@ All actions accept `comp_id`; folder/project organization does not need a comp.
 | `keyframe_interpolation` | `layer`, `path`, `key_indices`, `in_type`, optional `out_type`, `temporal_auto_bezier`, `temporal_continuous` | linear/bezier/hold; validates all indices first. Use existing native ease API for speed/influence/spatial tangents. |
 | `create_folder` | `name`, optional `parent_id` (0 = project root) | Reuses one matching folder; never creates duplicate folders on retry |
 | `project_items` | `changes:[{item_id,name?,folder_id?}]`, optional `fix_expressions` (true) | Explicit rename/reparent plan, final-graph cycle checks and conservative expression-name collision checks. Moving folders are temporarily detached to root within the undo group before assigning final parents, so a valid hierarchy reversal does not fail midway. No deletion or automatic classification. |
-| `render_output` | optional `output_path`, `render_template`, `output_template`, `overwrite` (false) | Adds one queue item and reads actual output path; template failure removes only the new item. Existing output is refused by default. Does not start rendering. |
+| `render_output` | optional `output_path`, `render_template`, `output_template`, `overwrite` (false) | Verifies the actual output path after writing. Template or path validation failure removes only the new item. Existing output is refused by default. Does not start rendering. |
 
 With omitted output path, `render_output` starts from a .mov candidate next to
 the saved AEP and increments its suffix until the actual template-adjusted output
@@ -49,10 +49,12 @@ path is free. Existing files, matching numbered `[#####]` sequence frames and pa
 reserved by enabled queue items are checked. `overwrite=true` may replace disk
 outputs at an explicit path, but never reserves another enabled job's output.
 Prefer an explicit project delivery path and templates verified
-on the current host. A template can change the final extension; use the returned
-path. The plan cannot validate template names without creating a queue item;
-apply validates them and removes the new item on failure. Do not infer codec,
-alpha, audio or color settings from the filename. Read the actual output module.
+on the current host. The final extension can follow the selected output module.
+Use the returned path. A changed directory, basename, or sequence token is
+reported as `render_output_path_mismatch` with the queue index and both paths.
+The dry run checks the requested path and collisions. Apply also validates
+templates and the actual output module. Read the module for codec, alpha, audio
+and color settings.
 
 ## Examples
 

@@ -62,6 +62,60 @@ def pin_port_for_bridge(port):
 _JSX_ERROR_KEY = "__ae2claude_error__"
 
 
+# Read the AE output module again after setSettings, which can invalidate it.
+_RENDER_OUTPUT_PATH_JSX = r"""
+function outputKey(file) {
+    var path = file.fsName.replace(/\\/g, '/');
+    return typeof $ !== 'undefined' && /windows/i.test($.os) ? path.toLowerCase() : path;
+}
+
+function writeAndReadOutputPath(item, file) {
+    item.outputModule(1).setSettings({'Output File Info': {'Full Flat Path': file.fsName}});
+    return item.outputModule(1).file;
+}
+
+function setRenderOutputPath(item, index, expected) {
+    var extensionPattern = /\.[^.\[\]\/]+$/;
+    var templateFile = item.outputModule(1).file;
+    var templateExtension = templateFile && extensionPattern.exec(outputKey(templateFile));
+    var actual = writeAndReadOutputPath(item, expected);
+    if (actual) {
+        var expectedKey = outputKey(expected);
+        var actualKey = outputKey(actual);
+        if (actualKey === expectedKey) return actual;
+
+        var stem = expectedKey.replace(extensionPattern, '');
+        if (templateExtension && actualKey === stem + templateExtension[0]) return actual;
+        var actualExtension = extensionPattern.exec(actualKey);
+        if (!templateExtension && actualExtension && actualKey === stem + actualExtension[0]) {
+            // A fresh AE 2025 queue item can have no file. Ask the same output
+            // module for its extension using a second basename, without rendering.
+            var probe = new File(expected.parent.fsName + '/AE2Claude-format-check.ae2claudeprobe');
+            var probeStem = outputKey(probe).replace(extensionPattern, '');
+            if (probeStem === stem) {
+                probe = new File(expected.parent.fsName + '/AE2Claude-format-check-2.ae2claudeprobe');
+                probeStem = outputKey(probe).replace(extensionPattern, '');
+            }
+            var probeFile;
+            try {
+                probeFile = writeAndReadOutputPath(item, probe);
+            } finally {
+                actual = writeAndReadOutputPath(item, expected);
+            }
+            if (probeFile && outputKey(probeFile) === probeStem + actualExtension[0] &&
+                actual && outputKey(actual) === actualKey) return actual;
+        }
+    }
+
+    throw new Error('render_output_path_mismatch: ' + JSON.stringify({
+        queueIndex: index,
+        expectedPath: expected.fsName,
+        actualPath: actual ? actual.fsName : null
+    }));
+}
+"""
+
+
 _LOCAL_HTTP = threading.local()
 
 
@@ -1567,15 +1621,16 @@ return lines.join("\n");
                 f'if(it instanceof CompItem&&it.name=="{_esc(comp_name)}"){{c=it;break;}}}}'
             )
         jsx += 'if(!(c instanceof CompItem)){"no_comp"}else{'
-        jsx += 'if(app.project.renderQueue.rendering)throw new Error("render_in_progress");'
-        jsx += 'var rqi=app.project.renderQueue.items.add(c);'
+        jsx += 'var rq=app.project.renderQueue;'
+        jsx += 'if(rq.rendering)throw new Error("render_in_progress");'
+        jsx += 'var rqi=rq.items.add(c);'
         jsx += 'try{'
         if template:
             jsx += f'rqi.outputModule(1).applyTemplate({json.dumps(template)});'
         if output_path:
             safe_path = output_path.replace('\\', '/')
-            jsx += ('rqi.outputModule(1).setSettings({"Output File Info":'
-                    '{"Full Flat Path":' + json.dumps(safe_path) + '}});')
+            jsx = _RENDER_OUTPUT_PATH_JSX + jsx
+            jsx += f'setRenderOutputPath(rqi,rq.numItems,new File({json.dumps(safe_path)}));'
         jsx += '}catch(e){rqi.remove();throw e;}"queued";}'
         return self.run_jsx(jsx)
 
@@ -2851,16 +2906,17 @@ return lines.join("\n");
         jsx = (
             'if(app.project.renderQueue.rendering)throw new Error("render_in_progress");'
             f'var ri=app.project.renderQueue.item({rq_index});'
-            f'var om=ri.outputModule(1);'
         )
         if template:
-            jsx += f'om.applyTemplate({json.dumps(template)});'
-        # Reacquire after applyTemplate. On AE 27 Windows, assigning om.file
-        # replaces non-ANSI path characters with '?'; setSettings preserves them.
-        jsx += ('ri.outputModule(1).setSettings({"Output File Info":'
-                '{"Full Flat Path":' + json.dumps(safe_path) + '}});')
-        jsx += '"ok";'
-        return self.run_jsx(jsx)
+            jsx += f'ri.outputModule(1).applyTemplate({json.dumps(template)});'
+        # AE 27 Windows can corrupt Unicode when assigning om.file directly.
+        # Leave an existing item unqueued if its output could not be verified.
+        jsx += (
+            f'try{{setRenderOutputPath(ri,{rq_index},new File({json.dumps(safe_path)}));}}'
+            'catch(e){if(ri.render)ri.render=false;throw e;}'
+            '"ok";'
+        )
+        return self.run_jsx(_RENDER_OUTPUT_PATH_JSX + jsx)
 
     def remove_render_item(self, rq_index: int) -> str:
         """从渲染队列移除项目"""

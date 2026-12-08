@@ -9,6 +9,8 @@ import json
 import math
 from typing import Any
 
+from ae_bridge import _RENDER_OUTPUT_PATH_JSX
+
 from .properties import normalize_layer_ref, normalize_path
 
 READ_ACTIONS = {"templates","essential_graphics", "essential_properties", "shape_contents"}
@@ -184,6 +186,7 @@ def normalize(action: str, options: dict | None, dry_run: bool) -> dict:
 JSX = r'''(function(){
 var cfg=SETTINGS,p=app.project,c=null,l=null,target=null,started=false,undo=false;
 var result={ok:true,action:cfg.action,dryRun:cfg.dryRun,applied:false};
+''' + _RENDER_OUTPUT_PATH_JSX + r'''
 function need(value,message){if(!value)throw new Error(message);}
 function item(id){if(id===0)return p.rootFolder;for(var i=1;i<=p.numItems;i++)if(p.item(i).id===id)return p.item(i);return null;}
 function comp(){var x=cfg.compId?item(cfg.compId):p.activeItem;need(x instanceof CompItem,'no_target_comp');return x;}
@@ -208,7 +211,6 @@ function tree(root){var stack=[{p:root,path:[],next:0}],rows=[];while(stack.leng
  result.truncated=stack.length>0;return rows;}
 function shapeRoot(){var root=l.property('ADBE Root Vectors Group');need(root,'not_shape_layer');return root;}
 function safeName(name){return name.replace(/[<>:"\/\\|?*\x00-\x1f]/g,'_').replace(/[. ]+$/,'')||'composition';}
-function outputKey(file){var s=file.fsName.replace(/\\/g,'/');return typeof $!=='undefined'&&/windows/i.test($.os)?s.toLowerCase():s;}
 function sequencePattern(file){var s=outputKey(file),m=/\[(#+)\]/.exec(s);if(!m)return null;
  function esc(t){return t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
  return new RegExp('^'+esc(s.slice(0,m.index))+'-?\\d{'+m[1].length+',}'+esc(s.slice(m.index+m[0].length))+'$');}
@@ -348,8 +350,7 @@ try{
    templateValidation:'templates are validated during apply; new queue item is removed on failure'};
   if(!cfg.dryRun){begin();var ri=p.renderQueue.items.add(c);
    try{if(cfg.render_template)ri.applyTemplate(cfg.render_template);if(cfg.output_template)ri.outputModule(1).applyTemplate(cfg.output_template);
-    var actual=null;while(true){ri.outputModule(1).setSettings({'Output File Info':{'Full Flat Path':file.fsName}});
-     actual=ri.outputModule(1).file;need(actual,'output_path_readback_failed');
+    var actual=null;while(true){actual=setRenderOutputPath(ri,p.renderQueue.numItems,file);
      var occupied=outputExists(actual),reserved=outputReserved(actual,ri);
      if(!reserved&&(!occupied||(cfg.overwrite&&!automatic)))break;
      if(!automatic){need(!reserved,'render_output_reserved');need(!occupied,'render_destination_exists');}

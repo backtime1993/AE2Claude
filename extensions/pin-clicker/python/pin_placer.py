@@ -529,39 +529,46 @@ class PinPlacer:
         if not viewer:
             raise CEPError("could not locate Composition viewer panel")
 
-        # Snapshot every layer's enabled state, then force ALL non-target
-        # layers off so AE's viewer renders only the target — independent of
-        # the viewer Solo switch.
-        # Save BOTH enabled AND solo because setting enabled=true after
-        # enabled=false silently resets solo=false in AE 26.x.
+        diagnostics = os.environ.get("AE2CLAUDE_PIN_DIAGNOSTICS_DIR")
+        if diagnostics:
+            os.makedirs(diagnostics, exist_ok=True)
+
+        # Snapshot before the first write so a partial isolation or capture
+        # failure can still restore the original switches.
+        comp = f'var t=app.project.itemByID({int(self.comp_id)});'
         snap = self.jsx(
-            f'var t=null;for(var i=1;i<=app.project.numItems;i++){{var it=app.project.item(i); if(it.id=={self.comp_id}){{t=it;break;}}}}'
-            'var s=[];'
-            f'for(var k=1;k<=t.numLayers;k++){{var L=t.layer(k); s.push({{i:k,e:L.enabled,so:L.solo}}); L.enabled=(k=={self.layer_index});}}'
-            'return s;'
+            comp + 'var s=[];for(var k=1;k<=t.numLayers;k++){var L=t.layer(k);'
+            's.push({id:L.id,e:L.enabled,so:L.solo});}return s;'
         )
-        time.sleep(0.35)
-        img_a_pil = ImageGrab.grab(all_screens=True)
-        img_a_pil.save(r"F:\claude\projects\原画skill制作\_diag_diff_a.png")
-        img_a = np.asarray(img_a_pil, dtype=np.int16)
+        if not isinstance(snap, list) or not 1 <= self.layer_index <= len(snap):
+            raise CEPError("target layer missing from visibility snapshot")
+        target_id = int(snap[self.layer_index - 1]["id"])
+        try:
+            self.jsx(
+                comp + 'for(var k=1;k<=t.numLayers;k++){var L=t.layer(k);'
+                f'if(L.solo)L.solo=false;L.enabled=(L.id=={target_id});}}return true;'
+            )
+            time.sleep(0.35)
+            visible = ImageGrab.grab(all_screens=True)
+            self.jsx(f'app.project.layerByID({target_id}).enabled=false;return true;')
+            time.sleep(0.35)
+            hidden = ImageGrab.grab(all_screens=True)
+        finally:
+            # Reordering layers does not change their IDs. Set enabled before
+            # solo because toggling the visibility switch can also change solo.
+            self.jsx(
+                comp + f'var s={json.dumps(snap)},byId={{}};'
+                'for(var j=0;j<s.length;j++)byId[s[j].id]=s[j];'
+                'for(var k=1;k<=t.numLayers;k++){var L=t.layer(k),old=byId[L.id];'
+                'if(!old)continue;if(L.enabled!=old.e)L.enabled=old.e;'
+                'if(L.solo!=old.so)L.solo=old.so;}return true;'
+            )
 
-        # Now also hide the target layer.
-        self.jsx(
-            f'var t=null;for(var i=1;i<=app.project.numItems;i++){{var it=app.project.item(i); if(it.id=={self.comp_id}){{t=it;break;}}}}'
-            f't.layer({self.layer_index}).enabled=false; return true;'
-        )
-        time.sleep(0.35)
-        img_b_pil = ImageGrab.grab(all_screens=True)
-        img_b_pil.save(r"F:\claude\projects\原画skill制作\_diag_diff_b.png")
-        img_b = np.asarray(img_b_pil, dtype=np.int16)
-
-        # Restore every layer's original enabled AND solo state.
-        snap_json = json.dumps(snap)
-        self.jsx(
-            f'var t=null;for(var i=1;i<=app.project.numItems;i++){{var it=app.project.item(i); if(it.id=={self.comp_id}){{t=it;break;}}}}'
-            f'var s={snap_json};for(var j=0;j<s.length;j++){{var L=t.layer(s[j].i); L.enabled=s[j].e; if(s[j].so) L.solo=true;}}'
-            'return true;'
-        )
+        if diagnostics:
+            visible.save(os.path.join(diagnostics, "_diag_diff_a.png"))
+            hidden.save(os.path.join(diagnostics, "_diag_diff_b.png"))
+        img_a = np.asarray(visible, dtype=np.int16)
+        img_b = np.asarray(hidden, dtype=np.int16)
 
         if img_a.shape != img_b.shape:
             raise CEPError("screenshot size mismatch between enable/disable states")
