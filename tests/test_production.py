@@ -120,7 +120,7 @@ const [setup,code]=JSON.parse(fs.readFileSync(0,'utf8'));const ctx={};vm.createC
 vm.runInContext(setup,ctx);const result=JSON.parse(vm.runInContext(code,ctx));
 console.log(JSON.stringify({result,events:ctx.events}));'''
         run = subprocess.run(['node', '-e', runner], input=json.dumps([setup, code]),
-                             capture_output=True, text=True, check=True)
+                             capture_output=True, encoding="utf-8", check=True)
         return json.loads(run.stdout)
 
     def test_reject_invalid_inputs_before_transport(self):
