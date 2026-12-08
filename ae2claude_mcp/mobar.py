@@ -115,9 +115,9 @@ def help_for(query: str = "") -> dict:
             "requires": SCOPES[exact["scope"]],
             "risk": exact["risk"],
             "parameters": info,
-            "dependency": "当前用户已审阅版本的 MoBar User Panel 2 预设"
-            if "local_sha256" in exact
-            else "桥接内置",
+            "dependency": exact.get("dependency") or (
+                "当前用户已审阅版本的 MoBar User Panel 2 预设" if "local_sha256" in exact else "桥接内置"
+            ),
             "example": {
                 "name": tool_name(exact),
                 "arguments": {**args, "dry_run": True},
@@ -264,7 +264,20 @@ def execute(
         action=entry.get("action"),
         **options,
     )
-    body = _source(entry)
+    if command == "cosine-sway":
+        body = (ROOT / "cosine-sway.jsx").read_text("utf-8")
+        if mode != "native":
+            try:
+                original = _source(entry)
+            except (OSError, KeyError, TypeError, ValueError):
+                if mode == "original":
+                    raise
+            else:
+                cfg["hasOriginal"] = True
+                body = ('if (cfg.useOriginal) {\n' + original +
+                        '\nreturn {backend:"panel_preset"};\n}\n' + body)
+    else:
+        body = _source(entry)
     code = _dispatch_code(cfg, body)
     result = _run(code)
     if command == "export-png" and result.get("ok") and not dry_run:

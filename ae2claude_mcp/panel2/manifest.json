@@ -91,10 +91,13 @@
       "scope": "layers",
       "risk": "write",
       "modes": [
-        "default"
+        "default",
+        "native",
+        "original"
       ],
-      "description": "为所选层加 Cosine 3 摇荡；需要本机对应的 Animation Composer 伪效果。",
-      "local_sha256": "0c298b8ce357310d13b68e7bf727387c7575a17e474847c7d20ada8562f58831"
+      "description": "在所选层的位置和旋转上添加可调余弦摇荡。默认优先使用已审阅且可用的面板预设，否则使用 AE 自带控件。native 指定自带控件，original 要求使用原预设。",
+      "local_sha256": "0c298b8ce357310d13b68e7bf727387c7575a17e474847c7d20ada8562f58831",
+      "dependency": "AE 自带控件；original 模式需要本机已审阅的 Animation Composer 面板预设。"
     },
     {
       "id": "elastic",

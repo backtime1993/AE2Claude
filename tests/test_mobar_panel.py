@@ -94,3 +94,16 @@ def test_launcher_help_without_site_packages():
         capture_output=True, check=True,
     )
     assert b"ae_mobar_white_flash" in result.stdout
+
+
+def test_builtin_cosine_without_a_local_panel(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    sent = []
+    monkeypatch.setattr(mobar, "_run", lambda code: sent.append(code) or {"ok": True})
+    for mode in ("default", "native"):
+        assert mobar.execute("cosine-sway", mode, dry_run=True)["ok"]
+        assert 'AE2Claude Cosine position' in sent[-1]
+        assert 'AE2Claude Cosine rotation' in sent[-1]
+    with pytest.raises(ValueError, match="local_mobar_preset_missing"):
+        mobar.execute("cosine-sway", "original", dry_run=True)
+    assert len(sent) == 2

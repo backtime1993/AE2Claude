@@ -36,14 +36,19 @@
     if (cfg.scope === "wide" && !before.layerIds.length && !before.selectedProperties.length && !cfg.whole) return reject("whole_comp_required");
     if (cfg.target_comp_id && !(app.project.itemByID(cfg.target_comp_id) instanceof CompItem)) return reject("invalid_destination_comp");
     if (cfg.id==="cosine-sway") {
-        var chosen=comp.selectedLayers, available=false;
-        for (var i=0;i<chosen.length;i++) {
+        var chosen=comp.selectedLayers;
+        cfg.useOriginal=Boolean(cfg.hasOriginal);
+        for (var i=0;i<chosen.length && cfg.useOriginal;i++) {
             var fx=chosen[i].property("ADBE Effect Parade");
-            if (fx && (fx.canAddProperty("Pseudo/MHAC PrCtrl ZBH 9") || fx.property("AC FX [ZBH] Controls"))) available=true;
+            var existing=fx && fx.property("AC FX [ZBH] Controls");
+            cfg.useOriginal=Boolean(fx && !fx.property("AE2Claude Sway Strength") &&
+                ((existing && existing.matchName==="Pseudo/MHAC PrCtrl ZBH 9") || fx.canAddProperty("Pseudo/MHAC PrCtrl ZBH 9")));
         }
-        if (!available) return reject("animation_composer_cosine_preset_unavailable");
+        if (cfg.mode==="original" && !cfg.useOriginal) return reject("animation_composer_cosine_preset_unavailable");
     }
-    if (cfg.dryRun) return JSON.stringify({ok:true, command:cfg.id, mode:cfg.mode, outcome:"plan", context:before});
+    if (cfg.dryRun && (cfg.id!=="cosine-sway" || cfg.useOriginal))
+        return JSON.stringify({ok:true,command:cfg.id,mode:cfg.mode,outcome:"plan",context:before,
+            detail:cfg.useOriginal?{backend:"panel_preset"}:null});
 
     var __mode__=cfg.mode, panelKeys={ctrlKey:cfg.mode==="ctrl", altKey:cfg.mode==="alt",shiftKey:false};
     var messages=[];
@@ -84,7 +89,7 @@
     }
     var undo=false;
     try {
-        if(cfg.risk!=="read"){app.beginUndoGroup("MoBar "+cfg.id);undo=true;}
+        if(cfg.risk!=="read" && !cfg.dryRun){app.beginUndoGroup("MoBar "+cfg.id);undo=true;}
         var detail=perform();
         var after=inspect();
         var problem = messages.length ? messages.join("\n") : null;

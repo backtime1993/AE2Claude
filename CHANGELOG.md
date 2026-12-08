@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.1.0 · 2026-12-08
+
+- MoBar User Panel 2 exposes 54 named actions with searchable CLI/MCP help, stable selection guards and a dry-run option.
+- Added editable cosine sway using stock AE controls when the reviewed local Animation Composer preset is unavailable.
+- PNG export waits for the completed file. The standalone launcher can query panel help without optional dependencies.
+
 ## 5.0.0 · 2026-12-08
 
 - Added batched composition and layer previews, native downsampling and region-of-interest capture, separate source/preview artifacts, and external reference comparisons.

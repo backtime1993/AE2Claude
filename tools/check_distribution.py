@@ -70,6 +70,14 @@ async def discover():
                         "ae_skills", "ae_skill", "ae_skill_execute", "ae_skill_run", "ae_capture_blocked_ui"}
             result = await session.call_tool("ae_tools", {})
             catalog = {row["name"] for row in json.loads(result.content[0].text)["tools"]}
+            from ae2claude_mcp import mobar
+            panel = mobar.manifest()["commands"]
+            assert len(panel) == 54
+            assert {mobar.tool_name(row) for row in panel} <= catalog
+            for row in panel:
+                if "local_sha256" not in row:
+                    assert mobar._source(row).strip()
+            assert (mobar.ROOT / "cosine-sway.jsx").is_file()
             assert required <= catalog, required - catalog
             exact = await session.call_tool("ae_tools", {"query":"ae_set_native_keyframes"})
             schema = json.loads(exact.content[0].text)["tools"][0]["inputSchema"]
