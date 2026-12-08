@@ -2,8 +2,8 @@
 
 让 AI 通过 MCP、命令行或 Python 操控 After Effects：读取工程、编辑图层与关键帧、运行 JSX、预览画面。
 
-**当前版本：AE2Claude 5.0.0**。
-[5.0 改动、兼容性与实测](docs/AE2Claude-5.0.md) · [5.0 Windows 安装包](https://github.com/backtime1993/AE2Claude/releases/tag/v5.0.0)。
+**当前版本：AE2Claude 5.1.0**。
+[5.0 改动、兼容性与实测](docs/AE2Claude-5.0.md) · [5.1 Windows 安装包](https://github.com/backtime1993/AE2Claude/releases/tag/v5.1.0)。
 5.0 在 Windows x64、Python 3.12、AE 2025 25.6.4x3 及 Beta 27.0x63 上验收。4.x 的实机记录包括 AE 2025 25.6.4x3 和 Beta 27.0x58。
 AE 2026（26.x）已加入安装目标及窗口识别；当前机器未发现正式版安装，真机加载待验证。
 
@@ -46,6 +46,15 @@ uv run ae2claude --help
 > 在 0、0.5、1 秒抽帧，生成时间线拼图。
 
 普通写入默认自动执行，破坏性操作要求确认；仅查看时可在 MCP 配置中设置 `AE2CLAUDE_APPROVAL_MODE=readonly`。超时或急停不会强制终止已经进入 AE 的操作，重试前应先回读结果。
+
+## MoBar User Panel 2
+
+Agent 可以用中文名、面板编号或英文命令查询。运行时使用精确命令名，参数帮助会说明作用范围、模式、所需选择和外部预设。
+
+- `ae2claude mobar help 闪白` 查找命令，`ae2claude help mobar white-flash` 显示调用示例。
+- `ae2claude mobar context` 读取合成、所选图层、属性路径和所选关键帧。通过 `mobar select --help` 可按合成与图层 ID 设置选择。属性路径使用 match name 或从 1 开始的索引。
+- MCP 先用 `ae_tools(query="闪白")` 查询，然后通过 `ae_invoke` 调用 `ae_mobar_white_flash`。传入 `dry_run=true` 可检查当前选择。传入 `expected_comp_id` 和 `expected_layer_ids` 可防止切换合成或图层后误操作。
+- `ae_mobar_help` 列出已封装命令及仅适合手动操作的条目。Cosine 摇荡优先使用可用的原预设，也支持内置可调控件。Elastic 弹性使用本机已审阅的面板预设，GrowBounds 需安装对应效果。
 
 ## Skill 与 PV 检查
 

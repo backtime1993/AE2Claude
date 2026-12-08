@@ -17,7 +17,8 @@ from .agent_runtime import EVENTS, JOBS, execute_batch
 from .capabilities import capabilities
 from .checkpoints import create_checkpoint, list_checkpoints, revert_checkpoint
 from .previews import render_preview
-from . import script_library
+from . import script_library, mobar
+from .mobar_surface import make_tool
 from .skills import discover_skills, prepare_skill, execute_skill, run_skill
 from .production import READ_ACTIONS, normalize as normalize_production, invoke as invoke_production
 from .runtime import (
@@ -48,7 +49,7 @@ class BridgeMCP(FastMCP):
 
 mcp = BridgeMCP(
     "AE2Claude",
-    instructions="Inspect the AE project first. Discover named actions and schemas with ae_tools, then use ae_invoke. Never replay ambiguous writes. Use ae_apply_plan with snapshot.expected and one undo group; inspect actual frames after edits.",
+    instructions="Inspect the AE project first. Search MoBar Panel 2 by Chinese name or command ID with ae_tools or ae_mobar_help. Discover named actions and schemas with ae_tools, then use ae_invoke. Never replay ambiguous writes. Use ae_apply_plan with snapshot.expected and one undo group; inspect actual frames after edits.",
     json_response=True,
 )
 
@@ -873,9 +874,33 @@ def ae_set_enabled(enabled: bool) -> dict[str, Any]:
 
 
 @mcp.tool()
+def ae_mobar_help(query: str = "") -> dict:
+    """Search MoBar User Panel 2 commands offline. An exact ID returns options, scope and a runnable example."""
+    return mobar.help_for(query)
+
+
+@mcp.tool()
+def ae_mobar_context() -> dict:
+    """Return active composition and selected layer IDs, properties and keys for Panel 2 commands."""
+    return mobar.context()
+
+
+@mcp.tool()
+def ae_mobar_select(comp_id: int, layer_ids: list[int], properties: list[dict] | None = None,
+                    dry_run: bool = False, confirm: bool = False) -> dict:
+    """Select by active comp ID and exact layer IDs. Properties take layer_id, path (match names or 1-based indices) and optional 1-based keys. Empty layers clear selection."""
+    return mobar.select(comp_id, layer_ids, properties, dry_run, confirm)
+
+
+for panel_command in mobar.manifest()["commands"]:
+    mcp.tool()(make_tool(panel_command))
+
+
+@mcp.tool()
 async def ae_tools(query: str = "") -> dict:
-    """Search the compact and compatibility action catalog. Use an exact name for its full schema."""
+    """Search bridge actions and MoBar User Panel 2 help by Chinese name or ID, e.g. 闪白、木偶、关键帧、工作区. Use the exact tool name for its schema, then ae_invoke to run it."""
     values=await FastMCP.list_tools(mcp)
+    panel_matches = {mobar.tool_name(e) for e in mobar.manifest()["commands"] if query and mobar.matches(e, query)}
     if query=="ae_apply_plan":
         from pydantic import TypeAdapter
         schema=TypeAdapter(Actions).json_schema()
@@ -884,7 +909,7 @@ async def ae_tools(query: str = "") -> dict:
         entry.inputSchema["properties"]=dict(entry.inputSchema["properties"],operations={k:v for k,v in schema.items() if k!="$defs"})
         entry.inputSchema["$defs"]=schema["$defs"]
     return {"tools":[{"name":v.name,"description":v.description,**({"inputSchema":v.inputSchema} if v.name==query else {})}
-                     for v in values if query.lower() in v.name.lower()]}
+                     for v in values if query.lower() in v.name.lower() or v.name in panel_matches]}
 
 
 @mcp.tool(structured_output=False)

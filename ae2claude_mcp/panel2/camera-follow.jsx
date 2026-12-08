@@ -1,0 +1,1 @@
+return applyExpression("try {\n    var L = comp(\"合成\").layer(\"摄像机\");\n} catch(e) { value; }\nfunction getLocalPos(worldPos) {\n    if (thisLayer.hasParent) return thisLayer.parent.fromWorld(worldPos);\n    return worldPos;\n}\nif (typeof L !== \"undefined\") {\n    getLocalPos(L.toWorld([0,0,0]));\n} else { value; }");

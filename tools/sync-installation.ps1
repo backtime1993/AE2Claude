@@ -114,9 +114,10 @@ function Get-DeploymentMap {
         [pscustomobject]@{ source = (Join-Path $ProjectRoot 'ae_window_placement.py'); destination = (Join-Path $PluginDirectory 'ae_window_placement.py'); label = 'ae_window_placement.py' },
         [pscustomobject]@{ source = (Join-Path $ProjectRoot 'ae2claude'); destination = (Join-Path $PluginDirectory 'ae2claude'); label = 'ae2claude' }
     )
-    foreach ($directoryName in @('scripts', 'presets')) {
+    foreach ($directoryName in @('scripts', 'presets', 'ae2claude_mcp')) {
         $sourceDirectory = Join-Path $ProjectRoot $directoryName
         foreach ($file in Get-ChildItem -LiteralPath $sourceDirectory -File -Recurse) {
+            if ($directoryName -eq 'ae2claude_mcp' -and $file.Extension -notin @('.py', '.jsx', '.json', '.md')) { continue }
             $relative = $file.FullName.Substring($sourceDirectory.Length).TrimStart('\')
             $map += [pscustomobject]@{
                 source = $file.FullName

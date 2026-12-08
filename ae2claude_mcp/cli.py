@@ -14,7 +14,6 @@ from . import __version__
 from .agent_runtime import execute_batch
 from .capabilities import capabilities
 from .runtime import authorize, bridge, bridge_result_error, call_bridge_method, require_enabled
-from .skills import discover_skills, prepare_skill, execute_skill, run_skill
 
 
 def _json_value(value: str) -> Any:
@@ -66,6 +65,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=int, default=None, help="bridge timeout in seconds")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    from .mobar_surface import add_cli
+    add_cli(sub)
     sub.add_parser("status", help="live bridge, project, and comp status")
 
     skills = sub.add_parser("skills", help="discover versioned Skill metadata without contacting AE")
@@ -149,11 +150,16 @@ def dispatch(args: argparse.Namespace) -> Any:
     if args.timeout is not None:
         os.environ["AE2CLAUDE_TIMEOUT"] = str(args.timeout)
 
+    if args.command in {"help", "mobar"}:
+        from .mobar_surface import dispatch_cli
+        return dispatch_cli(args)
     if args.command in {"capabilities", "methods"}:
         return capabilities(query=args.query, category=args.category)
     if args.command == "skills":
+        from .skills import discover_skills
         return discover_skills(args.project_dir, args.user_dir)
     if args.command == "skill":
+        from .skills import execute_skill, prepare_skill, run_skill
         if args.run:
             return run_skill(args.skill_command, args.project_dir, args.user_dir, args.options)
         if args.execute:
@@ -231,8 +237,14 @@ def dispatch(args: argparse.Namespace) -> Any:
 
 
 def main() -> None:
+    # Programs consuming CLI output receive UTF-8 on every Windows locale.
+    if not sys.stdout.isatty() and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = build_parser()
     args = parser.parse_args()
+    if args.command == "help" and args.topic is None:
+        parser.print_help()
+        return
     try:
         result = dispatch(args)
         _emit(result, args.format)

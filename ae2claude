@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AE2Claude CLI v5.0.0 - talk to After Effects from the terminal.
+"""AE2Claude CLI v5.1.0 - talk to After Effects from the terminal.
 
 NOTE FOR AI AGENTS: This CLI is the primary interface to After Effects.
 Use: ae2claude call <method> [args...]
@@ -23,6 +23,8 @@ Built-in:
   ae2claude recover-modal --confirm      close a blocking AE script-error dialog
   ae2claude methods                      list all bridge methods
   ae2claude pin <subcmd>                 Puppet pin workflows (adapt/center/place/skeleton/tool/clean/pins/meta/snap)
+  ae2claude mobar help [query]           search MoBar Panel 2 commands, targets and examples
+  ae2claude mobar <command> --help       inspect options for one command
   ae2claude help                         this help
 
 Bridge (ae2claude call <method> [args...] [--key value]):
@@ -138,7 +140,7 @@ import sys, json, os, urllib.request, urllib.error, inspect, threading
 
 from ae2claude_mcp.runtime import bridge_result_error, classify_bridge_method
 
-CLI_VERSION = "5.0.0"
+CLI_VERSION = "5.1.0"
 from ae_bridge import installed_bridge_port
 
 os.environ.setdefault("AE2CLAUDE_PORT", str(installed_bridge_port(__file__)))
@@ -479,6 +481,9 @@ def main():
         return
 
     cmd = args[0]
+    if cmd == "mobar" or args[:2] == ["help", "mobar"]:
+        from ae2claude_mcp.cli import main as agent_main
+        return agent_main()
 
     if cmd == "jsx":
         code = " ".join(args[1:]) if len(args) > 1 else sys.stdin.read()
