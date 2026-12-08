@@ -19,7 +19,7 @@ acceptance covers AE 2025 25.6.4x3 and Beta 27.0x58 on Windows x64.
 
 ## Why this exists
 
-HANDOFF for `F:/claude/projects/原画skill制作` established that JSX / SDK alone cannot
+Character-rig tests established that JSX / SDK alone cannot
 create *real* Puppet pins — only a real viewer click initializes the mesh binding.
 We need a reliable in-process click endpoint that does not depend on third-party panels.
 

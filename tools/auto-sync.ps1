@@ -3,9 +3,9 @@ param(
     [switch]$SkipFetch,
     [switch]$SkipNativeBuild,
     [string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot),
-    [string]$PythonDir = 'C:\Users\kensei\scoop\apps\python312\current',
-    [string]$VcpkgInstalled = 'F:\claude\deps\vcpkg-repo\installed',
-    [string]$Pybind11Dir = 'F:\claude\deps\pybind11'
+    [string]$PythonDir = $env:PYTHON_DIR,
+    [string]$VcpkgInstalled = $env:VCPKG_INSTALLED,
+    [string]$Pybind11Dir = $env:PYBIND11_DIR
 )
 
 Set-StrictMode -Version Latest
@@ -96,9 +96,11 @@ try {
             if (-not $msbuild) {
                 throw 'MSBuild.exe was not found by vswhere.'
             }
-            foreach ($dependency in @($PythonDir, $VcpkgInstalled, $Pybind11Dir)) {
-                if (-not (Test-Path -LiteralPath $dependency)) {
-                    throw "Native build dependency is missing: $dependency"
+            $dependencies = @{ PYTHON_DIR = $PythonDir; VCPKG_INSTALLED = $VcpkgInstalled; PYBIND11_DIR = $Pybind11Dir }
+            foreach ($key in $dependencies.Keys) {
+                $path = $dependencies[$key]
+                if ([string]::IsNullOrWhiteSpace($path) -or !(Test-Path -LiteralPath $path -PathType Container)) {
+                    throw "Set $key to its native build dependency directory (see docs/BUILDING.md)."
                 }
             }
             $env:PYTHON_DIR = $PythonDir

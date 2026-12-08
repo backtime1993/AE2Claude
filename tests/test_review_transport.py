@@ -109,13 +109,13 @@ class PythonResultRoundTripTests(unittest.TestCase):
 
     def test_python_string_results_preserve_quotes_backslashes_and_unicode(self):
         samples = ["'quoted'", '"quoted"', 'both \' and " quotes',
-                   'F:\\work\\shots\\clip.aep', 'first\nsecond\tcolumn', '人物/衣襟', '']
+                   'D:\\fixtures\\shots\\clip.aep', 'first\nsecond\tcolumn', '人物/衣襟', '']
         for expected in samples:
             with self.subTest(value=expected):
                 self.assertEqual(self.ae._run_py('_result = ' + repr(expected)), expected)
 
     def test_json_properties_round_trip_without_an_extra_escape_layer(self):
-        expected = {'layer': "Character's outline", 'path': 'F:\\work\\素材.psd',
+        expected = {'layer': "Character's outline", 'path': 'D:\\fixtures\\素材.psd',
                     'expression': 'value + "quote"\n// more'}
         payload = json.dumps(expected, ensure_ascii=False)
         result = self.ae._run_py('_result = ' + repr(payload))

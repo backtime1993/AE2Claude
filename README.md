@@ -2,8 +2,8 @@
 
 让 AI 通过 MCP、命令行或 Python 操控 After Effects：读取工程、编辑图层与关键帧、运行 JSX、预览画面。
 
-**当前版本：AE2Claude 5.1.0**。
-[5.0 改动、兼容性与实测](docs/AE2Claude-5.0.md) · [5.1 Windows 安装包](https://github.com/backtime1993/AE2Claude/releases/tag/v5.1.0)。
+**当前版本：AE2Claude 5.1.1**。
+[5.0 改动、兼容性与实测](docs/AE2Claude-5.0.md) · [5.1 Windows 安装包](https://github.com/backtime1993/AE2Claude/releases/tag/v5.1.1)。
 5.0 在 Windows x64、Python 3.12、AE 2025 25.6.4x3 及 Beta 27.0x63 上验收。4.x 的实机记录包括 AE 2025 25.6.4x3 和 Beta 27.0x58。
 AE 2026（26.x）已加入安装目标及窗口识别；当前机器未发现正式版安装，真机加载待验证。
 

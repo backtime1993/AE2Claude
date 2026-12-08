@@ -2,10 +2,10 @@
 
 ## 唯一工程入口
 
-- 主仓库：`F:\claude\longterm\AE2Claude`
+- 以当前 AE2Claude 仓库根目录为工程入口。
 - PinClicker：`extensions\pin-clicker`，与主仓库同版本、同 PR、同测试流程
 - 本地 Adobe SDK：`vendor\after-effects-sdk`，只在本机保存，不提交 Git
-- 通用构建依赖：`F:\claude\deps\vcpkg-repo` 与 `F:\claude\deps\pybind11`
+- 通用构建依赖由 `VCPKG_INSTALLED` 与 `PYBIND11_DIR` 指定。
 - 构建产物：`build\Release\AE2Claude.aex`
 - 测试报告：`artifacts\stress`
 - 自动同步状态与部署备份：`state`
@@ -52,4 +52,4 @@ pwsh -File tools\sync-installation.ps1 -Mode Apply -AllSupported
 
 `tools\clean.ps1` 只处理脚本内列出的缓存、日志、打包目录和编译中间件。默认仅报告；传入 `-Apply` 才删除。它明确保护 `.venv`、Release AEX、PinClicker `node_modules` 和本地 Adobe SDK。
 
-旧仓库、旧实验工程和未提交补丁必须先做 Git bundle、binary patch 与 SHA-256 清单，再移入 `F:\claude\可恢复归档` 的任务归档，不直接永久删除。
+旧仓库、旧实验工程和未提交补丁必须先做 Git bundle、binary patch 与 SHA-256 清单，再移入本地可恢复归档，不直接永久删除。

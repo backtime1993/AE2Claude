@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.1.1 · 2026-12-08
+
+- 发布包使用通用构建路径，重编 Windows 原生插件和两个 Rust 扩展。安装与构建示例使用相对路径或环境变量。
+- PinClicker 改用项目专属扩展标识。
+
 ## 5.1.0 · 2026-12-08
 
 - MoBar User Panel 2 exposes 54 named actions with searchable CLI/MCP help, stable selection guards and a dry-run option.

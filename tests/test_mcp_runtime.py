@@ -92,7 +92,7 @@ class CheckpointStoreTests(unittest.TestCase):
     def test_metadata_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             store = CheckpointStore(root=Path(td), keep=2)
-            project = r"C:\\work\\shot.aep"
+            project = r"C:\\fixtures\\shot.aep"
             checkpoint_id = "1234_abcd1234"
             aep = store.aep_path(project, checkpoint_id)
             aep.write_bytes(b"fake-aep")

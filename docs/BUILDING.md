@@ -27,6 +27,10 @@ v4.5.0 复用 2026-09-29 已验收的原生二进制：发布源码的 `src` Git
 `aa5e9bbb8c5968faf3b84f7b87394c8f28568c790a1fbef4accd5f5dc3b584e8`。
 这不是重新编译或重新执行全部宿主写入测试的声明。
 
+## 构建公开发布包
+
+使用通用目录名编译 AEX（包括 Python、Boost 与 pybind11 头文件目录）。运行 `python tools/build_python_release.py --no-sources` 构建 Python 包，再用 `python tools/check_native_paths.py build/Release/AE2Claude.aex dist/<wheel文件名>` 核查原生产物。可重复传入可选参数 --private-root 指定本机工作目录；若预编译静态库中含有旧路径，也要按原版本从源码重编该依赖。
+
 ## 安装或升级
 
 1. 保留上个版本的完整包、Python 依赖锁文件和 AEX；保存自己的工程。

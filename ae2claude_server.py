@@ -17,7 +17,7 @@ import ae_window_placement
 from ae_bridge import installed_bridge_port
 
 _AE_PORT = installed_bridge_port(__file__)
-BRIDGE_VERSION = "5.1.0"
+BRIDGE_VERSION = "5.1.1"
 _JSX_ERROR_KEY = "__ae2claude_error__"
 _EXECUTION_LOCK = threading.Lock()
 _EXECUTION_STATE = {"startedAt": None, "completed": 0, "busyRejected": 0}

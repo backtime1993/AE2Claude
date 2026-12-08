@@ -33,7 +33,7 @@ import urllib.parse
 import http.client
 from typing import Optional, List, Dict, Any, Tuple, Union
 
-__version__ = "5.1.0"
+__version__ = "5.1.1"
 
 @lru_cache(maxsize=1)
 def _puppet_extension_path():
@@ -576,7 +576,7 @@ def _layer_names(names, label):
 
 class AEBridge:
     """
-    AE2Claude Bridge v5.1.0 - Agent-native API for After Effects.
+    AE2Claude Bridge v5.1.1 - Agent-native API for After Effects.
 
     Design principles:
     - One method = one AE logical action (no fat methods)

@@ -75,9 +75,9 @@ definite errors from intentional exceptions. Include IDs and incomplete coverage
 ## 调用协议
 
 ```powershell
-uv run ae2claude skills --project-dir F:\work\我的项目
-uv run ae2claude skill "/team-review 检查交付" --project-dir F:\work\我的项目
-uv run ae2claude skill /team-review --offline --project-dir F:\work\我的项目
+uv run ae2claude skills --project-dir .\示例项目
+uv run ae2claude skill "/team-review 检查交付" --project-dir .\示例项目
+uv run ae2claude skill /team-review --offline --project-dir .\示例项目
 ```
 
 MCP 用 `ae_skills` 发现、`ae_skill(command="/team-review ...")` 准备。
@@ -91,7 +91,7 @@ Agent 每一步通过 `ae_skill_execute` 提交 operations；传 preparation 返
 `$0.field` 结果引用、dry_run、fail_fast。CLI 对应：
 
 ```powershell
-uv run ae2claude skill /team-review --execute operations.json --expected-sha256 <准备包的哈希> --project-dir F:\work\我的项目
+uv run ae2claude skill /team-review --execute operations.json --expected-sha256 <准备包的哈希> --project-dir .\示例项目
 ```
 
 执行端先重新读取文件、比较哈希、校验**整个计划**的工具白名单及只读约束，

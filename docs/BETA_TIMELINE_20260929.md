@@ -1,6 +1,6 @@
 # AE2Claude：长时间轴、批量依赖修复与代码简化
 
-2026-09-29，本机 Windows 验收；唯一维护仓库：`F:\claude\longterm\AE2Claude`。
+2026-09-29，本机 Windows 验收，两个宿主共用同一份维护仓库。
 
 ## 实际复现与修复
 
