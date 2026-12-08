@@ -37,13 +37,16 @@ class AE2026WindowTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == 'nt' and shutil.which('pwsh'), 'requires PowerShell 7 on Windows')
 class AE2026InstallerTests(unittest.TestCase):
-    def run_verify(self, option, installed=True):
+    def run_verify(self, option, installed=True, missing_panel=False):
         with tempfile.TemporaryDirectory(prefix='ae2026-') as directory:
             base = Path(directory)
             source, adobe = base / 'source', base / 'Adobe'
             (source / 'build/Release').mkdir(parents=True)
             (source / 'scripts').mkdir()
             (source / 'presets').mkdir()
+            panel = Path('ae2claude_mcp/panel2/cosine-sway.jsx')
+            (source / panel.parent).mkdir(parents=True)
+            (source / panel).write_text('fixture')
             names = ['build/Release/AE2Claude.aex', 'ae2claude_server.py', 'ae_bridge.py',
                      'ae_native_protocol.py', 'ae_window_placement.py', 'ae2claude']
             for name in names:
@@ -51,6 +54,9 @@ class AE2026InstallerTests(unittest.TestCase):
             if installed:
                 plugins = adobe / 'Adobe After Effects 2026/Support Files/Plug-ins'
                 plugins.mkdir(parents=True)
+                if not missing_panel:
+                    (plugins / panel.parent).mkdir(parents=True)
+                    (plugins / panel).write_text('fixture')
                 for name in names:
                     (plugins / Path(name).name).write_text('fixture')
             args = ['pwsh', '-NoProfile', '-File', str(ROOT / 'tools/sync-installation.ps1'),
@@ -66,6 +72,12 @@ class AE2026InstallerTests(unittest.TestCase):
                 self.assertTrue(report['ok'])
                 self.assertEqual(report['targets'][0]['target'], 'Adobe After Effects 2026')
                 self.assertEqual(report['targets'][0]['mismatchCount'], 0)
+
+    def test_missing_panel_script_is_reported(self):
+        result = self.run_verify(['-Target', 'Adobe After Effects 2026'], missing_panel=True)
+        report = json.loads(result.stdout)
+        self.assertFalse(report['ok'])
+        self.assertEqual(report['targets'][0]['differences'][0]['label'], 'ae2claude_mcp/panel2/cosine-sway.jsx')
 
     def test_missing_2026_is_distinct_from_unsupported_target(self):
         result = self.run_verify(['-Target', 'Adobe After Effects 2026'], installed=False)
