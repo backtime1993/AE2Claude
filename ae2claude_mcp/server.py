@@ -898,7 +898,7 @@ for panel_command in mobar.manifest()["commands"]:
 
 @mcp.tool()
 async def ae_tools(query: str = "") -> dict:
-    """Search the compact and compatibility action catalog. Use an exact name for its full schema."""
+    """Search bridge actions and MoBar User Panel 2 help by Chinese name or ID, e.g. 闪白、木偶、关键帧、工作区. Use the exact tool name for its schema, then ae_invoke to run it."""
     values=await FastMCP.list_tools(mcp)
     panel_matches = {mobar.tool_name(e) for e in mobar.manifest()["commands"] if query and mobar.matches(e, query)}
     if query=="ae_apply_plan":
