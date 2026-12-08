@@ -35,7 +35,7 @@ test = [
 include = ["ae2claude_mcp*"]
 
 [tool.setuptools.package-data]
-ae2claude_mcp = ["builtin_skills/*/SKILL.md"]
+ae2claude_mcp = ["builtin_skills/*/SKILL.md", "panel2/*.jsx", "panel2/manifest.json"]
 
 [tool.setuptools.data-files]
 "share/ae2claude/scripts" = ["scripts/*.jsx", "scripts/registry.json"]

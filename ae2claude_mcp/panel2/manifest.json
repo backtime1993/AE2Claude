@@ -1,0 +1,737 @@
+{
+  "commands": [
+    {
+      "id": "opacity-fade",
+      "panel_id": 289511,
+      "name": "透明度",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "给所选图层设置 IN/OUT 标记和透明度淡入淡出。",
+      "source": "opacity-fade.jsx"
+    },
+    {
+      "id": "camera-follow",
+      "panel_id": 906808,
+      "name": "摄像机跟随",
+      "scope": "property",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "所选位置属性跟随名为「合成」的合成中的「摄像机」；保留面板表达式的命名约定。",
+      "source": "camera-follow.jsx"
+    },
+    {
+      "id": "time-times-100",
+      "panel_id": 926906,
+      "name": "循环100",
+      "scope": "property",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "所选标量属性设置 time*100，数值随秒数增长。",
+      "source": "time-times-100.jsx"
+    },
+    {
+      "id": "continue-motion",
+      "panel_id": 805422,
+      "name": "继续运动",
+      "scope": "property",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "以 loopOut continue 延续所选有关键帧属性的末段速度。",
+      "source": "continue-motion.jsx"
+    },
+    {
+      "id": "wiggle",
+      "panel_id": 806425,
+      "name": "抖动",
+      "scope": "property",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "在所选属性应用 wiggle(5,10)。",
+      "source": "wiggle.jsx"
+    },
+    {
+      "id": "horizontal-drift",
+      "panel_id": 873528,
+      "name": "偏移",
+      "scope": "property",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "所选二维属性每秒横移 200，纵向不变。",
+      "source": "horizontal-drift.jsx"
+    },
+    {
+      "id": "wiggle-controls",
+      "panel_id": 736115,
+      "name": "wiggle控制",
+      "scope": "property",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "将选中属性中的数值 wiggle 表达式转为频率和幅度滑块。",
+      "source": "wiggle-controls.jsx"
+    },
+    {
+      "id": "cosine-sway",
+      "panel_id": 1001263,
+      "name": "左右摇荡 · Cosine 3",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "为所选层加 Cosine 3 摇荡；需要本机对应的 Animation Composer 伪效果。",
+      "local_sha256": "0c298b8ce357310d13b68e7bf727387c7575a17e474847c7d20ada8562f58831"
+    },
+    {
+      "id": "elastic",
+      "panel_id": 1001264,
+      "name": "弹性",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "为选中的动画属性添加弹性控制，或升级图层上已有的 Overshoot；使用本机面板预设。",
+      "local_sha256": "baad05a8566e8e94b62522c8118341a7383ec8cc1f9bf7b1231dc37b2e7bebe5"
+    },
+    {
+      "id": "clear-layer-animation",
+      "panel_id": 338617,
+      "name": "删效果/ Ctrl删关键帧/ Alt删表达式",
+      "scope": "layers",
+      "risk": "destructive",
+      "modes": [
+        "default",
+        "ctrl",
+        "alt"
+      ],
+      "description": "默认清效果，ctrl 清关键帧，alt 清表达式。",
+      "source": "clear-layer-animation.jsx"
+    },
+    {
+      "id": "remove-masks",
+      "panel_id": 386650,
+      "name": "删除蒙版",
+      "scope": "wide",
+      "risk": "destructive",
+      "modes": [
+        "default",
+        "alt"
+      ],
+      "description": "删除目标层的蒙版；alt 临时解锁后恢复。无选择时须显式指定全合成。",
+      "source": "remove-masks.jsx"
+    },
+    {
+      "id": "keep-selected-layers",
+      "panel_id": 132406,
+      "name": "删除选中图层以外的图层",
+      "scope": "layers",
+      "risk": "destructive",
+      "modes": [
+        "default"
+      ],
+      "description": "保留所选图层，删除当前合成中其他可删除的图层。",
+      "source": "keep-selected-layers.jsx"
+    },
+    {
+      "id": "remove-single-keys",
+      "panel_id": 159260,
+      "name": "删除空帧",
+      "scope": "wide",
+      "risk": "destructive",
+      "modes": [
+        "default"
+      ],
+      "description": "删除只有一个关键帧的属性上的该帧；优先所选属性，其次所选层。",
+      "source": "remove-single-keys.jsx"
+    },
+    {
+      "id": "copy-layers-to-comp",
+      "panel_id": 227037,
+      "name": "复制",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "复制选中层至目标合成时间光标，保留成组父子关系；target_comp_id 指明目标。",
+      "source": "copy-layers-to-comp.jsx"
+    },
+    {
+      "id": "duplicate-precomps",
+      "panel_id": 442964,
+      "name": "复制合成",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default",
+        "alt"
+      ],
+      "description": "复制选中预合成的源并替换；alt 直接替换所选层，默认另建图层。",
+      "source": "duplicate-precomps.jsx"
+    },
+    {
+      "id": "duplicate-at-cti",
+      "panel_id": 297906,
+      "name": "快速复制层对齐cti",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "复制所选图层并对齐时间光标。",
+      "legacy": "快速复制层对齐cti"
+    },
+    {
+      "id": "create-camera",
+      "panel_id": 536485,
+      "name": "摄像机",
+      "scope": "comp",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "按面板的摄像机及空对象设置创建摄像机控制结构。",
+      "source": "create-camera.jsx"
+    },
+    {
+      "id": "create-black-solid",
+      "panel_id": 503226,
+      "name": "新建黑色纯色",
+      "scope": "optional",
+      "risk": "write",
+      "modes": [
+        "default",
+        "ctrl",
+        "alt"
+      ],
+      "description": "创建黑色纯色；默认在首选层上方并匹配时段，ctrl 放到底部，alt 放到顶部并匹配时段。",
+      "source": "create-black-solid.jsx"
+    },
+    {
+      "id": "create-null",
+      "panel_id": 927601,
+      "name": "空对象",
+      "scope": "optional",
+      "risk": "write",
+      "modes": [
+        "default",
+        "ctrl",
+        "alt"
+      ],
+      "description": "按所选层中心建立控制空对象；alt 取合成中心并覆盖全长。",
+      "source": "create-null.jsx"
+    },
+    {
+      "id": "blur-transition",
+      "panel_id": 836441,
+      "name": "模糊转场",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "在所选图层上方围绕时间光标制作模糊转场。",
+      "legacy": "模糊转场"
+    },
+    {
+      "id": "white-flash",
+      "panel_id": 10272601,
+      "name": "闪白转场",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "在所选图层上方添加白闪，光标处达到峰值，边缘按合成时长裁切。",
+      "source": "white-flash.jsx"
+    },
+    {
+      "id": "frame-range",
+      "panel_id": 10282601,
+      "name": "帧数范围",
+      "scope": "comp",
+      "risk": "read",
+      "modes": [
+        "work",
+        "layers"
+      ],
+      "description": "返回工作区或所选图层的首尾帧、帧数及边界，从零计帧，末帧包含在结果内。",
+      "source": "frame-range.jsx"
+    },
+    {
+      "id": "key-at-cti",
+      "panel_id": 298634,
+      "name": "快速添加帧",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "为选中图层的已有动画属性在时间光标处补一帧。",
+      "source": "key-at-cti.jsx"
+    },
+    {
+      "id": "align-keys",
+      "panel_id": 358128,
+      "name": "关键帧对齐光标",
+      "scope": "keys",
+      "risk": "destructive",
+      "modes": [
+        "default",
+        "ctrl"
+      ],
+      "description": "默认将同一属性的所选关键帧合并到光标，保留最近一帧。ctrl 整组平移并保持间隔。",
+      "source": "align-keys.jsx"
+    },
+    {
+      "id": "key-time-controller",
+      "panel_id": 871738,
+      "name": "关键帧时间重映射",
+      "scope": "property",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "按选中动画属性的共同时间跨度创建 Time_Ctrl 并绑定时间重映射。",
+      "source": "key-time-controller.jsx"
+    },
+    {
+      "id": "flip-layers",
+      "panel_id": 963760,
+      "name": "翻转",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default",
+        "ctrl",
+        "alt"
+      ],
+      "description": "默认水平翻转，ctrl 或 alt 垂直翻转所选层。",
+      "source": "flip-layers.jsx"
+    },
+    {
+      "id": "trim-to-keys",
+      "panel_id": 246108,
+      "name": "裁剪到关键帧",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "按关键帧的时间范围修剪图层。",
+      "source": "trim-to-keys.jsx"
+    },
+    {
+      "id": "work-area-selection",
+      "panel_id": 634887,
+      "name": "设置工作区到所选",
+      "scope": "optional",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "工作区向整帧外扩以覆盖所选层；无选择恢复整个合成，不移动光标。",
+      "source": "work-area-selection.jsx"
+    },
+    {
+      "id": "untrim",
+      "panel_id": 506301,
+      "name": "反裁剪",
+      "scope": "optional",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "按面板规则扩展图层或合成的裁切范围。",
+      "source": "untrim.jsx"
+    },
+    {
+      "id": "align-layers-to-cti",
+      "panel_id": 602779,
+      "name": "图层对齐光标（不破坏结构））",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default",
+        "ctrl"
+      ],
+      "description": "成组对齐光标，默认对齐最早入点，ctrl 对齐最晚出点；保留间隔。",
+      "source": "align-layers-to-cti.jsx"
+    },
+    {
+      "id": "trim-to-neighbor",
+      "panel_id": 185730,
+      "name": "裁剪到选中第一层",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default",
+        "ctrl"
+      ],
+      "description": "按相邻层时段修剪；默认取下邻，ctrl 取上邻。",
+      "source": "trim-to-neighbor.jsx"
+    },
+    {
+      "id": "duration-from-layers",
+      "panel_id": 542308,
+      "name": "图层时长工作区裁切",
+      "scope": "layers",
+      "risk": "destructive",
+      "modes": [
+        "default"
+      ],
+      "description": "按所选层时间跨度重设合成时长、显示起点及图层和标记；起点有偏移时播放头归零。",
+      "source": "duration-from-layers.jsx"
+    },
+    {
+      "id": "storyboard-trim",
+      "panel_id": 775095,
+      "name": "分镜裁剪",
+      "scope": "wide",
+      "risk": "destructive",
+      "modes": [
+        "default"
+      ],
+      "description": "将图层出点接到下一个图层入点；无选层时须明确允许整合成。",
+      "source": "storyboard-trim.jsx"
+    },
+    {
+      "id": "fit-comp",
+      "panel_id": 411692,
+      "name": "匹配到合成分辨率",
+      "scope": "layers",
+      "risk": "destructive",
+      "modes": [
+        "default"
+      ],
+      "description": "素材层按合成尺寸缩放并居中。预合成层会直接改源合成尺寸，影响共用该源的其他实例。",
+      "source": "fit-comp.jsx"
+    },
+    {
+      "id": "crop-comp-to-layers",
+      "panel_id": 123157,
+      "name": "匹配图层大小合成",
+      "scope": "layers",
+      "risk": "destructive",
+      "modes": [
+        "default"
+      ],
+      "description": "按所选二维图层边界调整合成尺寸，并补偿图层位置。",
+      "source": "crop-comp-to-layers.jsx"
+    },
+    {
+      "id": "cut-at-cti",
+      "panel_id": 936122,
+      "name": "切尾帧",
+      "scope": "layers",
+      "risk": "destructive",
+      "modes": [
+        "default",
+        "ctrl"
+      ],
+      "description": "在光标处切尾，默认保留前段，ctrl 复制并保留后段。",
+      "source": "cut-at-cti.jsx"
+    },
+    {
+      "id": "bridge-two-layers",
+      "panel_id": 905798,
+      "name": "对齐",
+      "scope": "pair",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "在光标处衔接两层，并按新时段调整关键帧与缓动。",
+      "source": "bridge-two-layers.jsx"
+    },
+    {
+      "id": "puppet-breath",
+      "panel_id": 533963,
+      "name": "呼吸",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "core",
+        "edge",
+        "chest",
+        "collar",
+        "shoulder",
+        "belly",
+        "head",
+        "neck",
+        "arm",
+        "wrist",
+        "hip",
+        "hair",
+        "up",
+        "down",
+        "stagger"
+      ],
+      "description": "用面板原有部位参数制作木偶呼吸，或对已选木偶点位移、错帧。",
+      "source": "puppet-breath.jsx"
+    },
+    {
+      "id": "select-puppet-pins",
+      "panel_id": 580200,
+      "name": "木偶点选择",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "first",
+        "last",
+        "remaining"
+      ],
+      "description": "按每个网格的创建顺序选择最早或最晚的 count 个木偶点；remaining 选中最早 count 个以外的全部木偶点。",
+      "source": "select-puppet-pins.jsx"
+    },
+    {
+      "id": "blink-controls",
+      "panel_id": 792860,
+      "name": "眨眼",
+      "scope": "comp",
+      "risk": "destructive",
+      "modes": [
+        "keys",
+        "bind",
+        "repeat"
+      ],
+      "description": "旧 AE 眨眼工具：keys 加蒙版及木偶关键帧，bind 绑定全合成时间控制，repeat 重复控制器关键帧。",
+      "source": "blink-controls.jsx"
+    },
+    {
+      "id": "z-position",
+      "panel_id": 545073,
+      "name": "z轴偏移",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "set",
+        "offset",
+        "keep-visual"
+      ],
+      "description": "设置、相对偏移 Z，或在当前帧补偿视觉大小和 XY；value 为 Z 像素。",
+      "source": "z-position.jsx"
+    },
+    {
+      "id": "organize-project",
+      "panel_id": 421432,
+      "name": "工程整理",
+      "scope": "project",
+      "risk": "destructive",
+      "modes": [
+        "default"
+      ],
+      "description": "按本面板的工程整理规则分类素材和合成、保留 PSD 导入容器并清理旧空文件夹。",
+      "source": "organize-project.jsx"
+    },
+    {
+      "id": "export-png",
+      "panel_id": 411515,
+      "name": "png导出",
+      "scope": "comp",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "导出光标处单帧 PNG，长边不超过 2048，重名自动递增；返回实际文件路径。",
+      "source": "export-png.jsx"
+    },
+    {
+      "id": "mute-non-audio",
+      "panel_id": 620240,
+      "name": "静音非音频",
+      "scope": "comp",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "关闭当前合成内非纯音频层的声音开关，保留纯音频素材。",
+      "source": "mute-non-audio.jsx"
+    },
+    {
+      "id": "trim-head",
+      "panel_id": 929311,
+      "name": "裁头",
+      "scope": "optional",
+      "risk": "destructive",
+      "modes": [
+        "default",
+        "ctrl",
+        "alt"
+      ],
+      "description": "裁头至光标；普通图层裁自身，预合成裁源，无选层裁当前合成。修饰模式沿用嵌套逻辑。",
+      "source": "trim-comp.jsx",
+      "action": "start"
+    },
+    {
+      "id": "trim-tail",
+      "panel_id": 929310,
+      "name": "裁尾",
+      "scope": "optional",
+      "risk": "destructive",
+      "modes": [
+        "default",
+        "ctrl",
+        "alt"
+      ],
+      "description": "裁尾并保留光标所在帧；普通层、预合成源或无选择的当前合成。",
+      "source": "trim-comp.jsx",
+      "action": "end"
+    },
+    {
+      "id": "separate-position",
+      "panel_id": 234,
+      "name": "Separate X/Y (Retain Easing)",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "用桥接已有脚本分离 Position 维度并保留缓动。",
+      "legacy": "separate-xy"
+    },
+    {
+      "id": "clone-keys",
+      "panel_id": 139,
+      "name": "Clone Keys",
+      "scope": "keys",
+      "risk": "write",
+      "modes": [
+        "default",
+        "ctrl"
+      ],
+      "description": "复制选中关键帧到光标；默认以首帧为锚点，ctrl 以末帧为锚点。",
+      "legacy": "clone-keys"
+    },
+    {
+      "id": "create-shape",
+      "panel_id": 874268,
+      "name": "Layer > New > Shape Layer",
+      "scope": "comp",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "新建空形状层，返回图层 ID。",
+      "source": "create-shape.jsx"
+    },
+    {
+      "id": "create-light",
+      "panel_id": 969169,
+      "name": "Layer > New > Light",
+      "scope": "comp",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "在合成中心新建灯光，返回图层 ID。",
+      "source": "create-light.jsx"
+    },
+    {
+      "id": "create-adjustment",
+      "panel_id": 331970,
+      "name": "Layer > New > Adjustment Layer",
+      "scope": "comp",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "新建与合成大小、时长相同的调整层，返回图层 ID。",
+      "source": "create-adjustment.jsx"
+    },
+    {
+      "id": "timewarp",
+      "panel_id": 930619,
+      "name": "时间扭曲",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "给所选图层添加 AE 时间扭曲效果，先检查可用性。",
+      "source": "timewarp.jsx"
+    },
+    {
+      "id": "grow-bounds",
+      "panel_id": 823506,
+      "name": "Grow Bounds",
+      "scope": "layers",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "添加面板选定的 Red Giant GrowBounds；要求在 AE 安装对应效果。",
+      "source": "grow-bounds.jsx"
+    },
+    {
+      "id": "shift-keys",
+      "panel_id": 142,
+      "name": "Shift Keys in Time",
+      "scope": "keys",
+      "risk": "write",
+      "modes": [
+        "default"
+      ],
+      "description": "将选中的关键帧整体平移指定整数帧，保留曲线；遇未选帧冲突则拒绝。",
+      "source": "align-keys.jsx"
+    }
+  ],
+  "manual": [
+    {
+      "panel_id": 201,
+      "name": "Connect Elements",
+      "reason": "MoBar 商业二进制连线工具，缺少可验证的无界面参数接口。"
+    },
+    {
+      "panel_id": 181,
+      "name": "Solo Layers (Viewer)",
+      "reason": "只改变查看器的独显显示。"
+    },
+    {
+      "panel_id": 161,
+      "name": "Reveal Current Comp",
+      "reason": "仅在项目面板定位当前合成。"
+    },
+    {
+      "panel_id": 430328,
+      "name": "Composition > Composition Settings",
+      "reason": "打开合成设置对话框；桥接已有合成属性读写。"
+    },
+    {
+      "panel_id": 706775,
+      "name": "Layer > Reveal > Reveal Layer Source in Project",
+      "reason": "仅定位项目面板中的源素材。"
+    },
+    {
+      "panel_id": 776179,
+      "name": "Edit > Purge > All Cache",
+      "reason": "全局清缓存并可能弹出确认，不属于可重复的工程编辑。"
+    },
+    {
+      "panel_id": 908387,
+      "name": "收起全部图层",
+      "reason": "仅折叠时间轴的界面显示。"
+    },
+    {
+      "panel_id": 11072601,
+      "name": "关闭组中的其他面板",
+      "reason": "使用本机桌面程序关闭其他面板。"
+    }
+  ],
+  "dividers": 9
+}

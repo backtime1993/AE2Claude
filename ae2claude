@@ -23,6 +23,8 @@ Built-in:
   ae2claude recover-modal --confirm      close a blocking AE script-error dialog
   ae2claude methods                      list all bridge methods
   ae2claude pin <subcmd>                 Puppet pin workflows (adapt/center/place/skeleton/tool/clean/pins/meta/snap)
+  ae2claude mobar help [query]           search MoBar Panel 2 commands, targets and examples
+  ae2claude mobar <command> --help       inspect options for one command
   ae2claude help                         this help
 
 Bridge (ae2claude call <method> [args...] [--key value]):
@@ -479,6 +481,9 @@ def main():
         return
 
     cmd = args[0]
+    if cmd == "mobar" or args[:2] == ["help", "mobar"]:
+        from ae2claude_mcp.cli import main as agent_main
+        return agent_main()
 
     if cmd == "jsx":
         code = " ".join(args[1:]) if len(args) > 1 else sys.stdin.read()

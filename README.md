@@ -47,6 +47,15 @@ uv run ae2claude --help
 
 普通写入默认自动执行，破坏性操作要求确认；仅查看时可在 MCP 配置中设置 `AE2CLAUDE_APPROVAL_MODE=readonly`。超时或急停不会强制终止已经进入 AE 的操作，重试前应先回读结果。
 
+## MoBar User Panel 2
+
+Agent 可以用中文名、面板编号或英文命令查询。运行时使用精确命令名，参数帮助会说明作用范围、模式、所需选择和外部预设。
+
+- `ae2claude mobar help 闪白` 查找命令，`ae2claude help mobar white-flash` 显示调用示例。
+- `ae2claude mobar context` 读取合成、所选图层、属性路径和所选关键帧。通过 `mobar select --help` 可按合成与图层 ID 设置选择。属性路径使用 match name 或从 1 开始的索引。
+- MCP 先用 `ae_tools(query="闪白")` 查询，然后通过 `ae_invoke` 调用 `ae_mobar_white_flash`。传入 `dry_run=true` 可检查当前选择。传入 `expected_comp_id` 和 `expected_layer_ids` 可防止切换合成或图层后误操作。
+- `ae_mobar_help` 列出已封装命令及仅适合手动操作的条目。Cosine 摇荡和 Elastic 弹性依赖本机已审阅的面板预设，GrowBounds 需安装对应效果。
+
 ## Skill 与 PV 检查
 
 ```powershell

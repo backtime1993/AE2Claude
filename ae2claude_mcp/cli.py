@@ -66,6 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=int, default=None, help="bridge timeout in seconds")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    from .mobar_surface import add_cli
+    add_cli(sub)
     sub.add_parser("status", help="live bridge, project, and comp status")
 
     skills = sub.add_parser("skills", help="discover versioned Skill metadata without contacting AE")
@@ -149,6 +151,9 @@ def dispatch(args: argparse.Namespace) -> Any:
     if args.timeout is not None:
         os.environ["AE2CLAUDE_TIMEOUT"] = str(args.timeout)
 
+    if args.command in {"help", "mobar"}:
+        from .mobar_surface import dispatch_cli
+        return dispatch_cli(args)
     if args.command in {"capabilities", "methods"}:
         return capabilities(query=args.query, category=args.category)
     if args.command == "skills":
@@ -233,6 +238,9 @@ def dispatch(args: argparse.Namespace) -> Any:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.command == "help" and args.topic is None:
+        parser.print_help()
+        return
     try:
         result = dispatch(args)
         _emit(result, args.format)
