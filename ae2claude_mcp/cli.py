@@ -14,7 +14,6 @@ from . import __version__
 from .agent_runtime import execute_batch
 from .capabilities import capabilities
 from .runtime import authorize, bridge, bridge_result_error, call_bridge_method, require_enabled
-from .skills import discover_skills, prepare_skill, execute_skill, run_skill
 
 
 def _json_value(value: str) -> Any:
@@ -157,8 +156,10 @@ def dispatch(args: argparse.Namespace) -> Any:
     if args.command in {"capabilities", "methods"}:
         return capabilities(query=args.query, category=args.category)
     if args.command == "skills":
+        from .skills import discover_skills
         return discover_skills(args.project_dir, args.user_dir)
     if args.command == "skill":
+        from .skills import execute_skill, prepare_skill, run_skill
         if args.run:
             return run_skill(args.skill_command, args.project_dir, args.user_dir, args.options)
         if args.execute:

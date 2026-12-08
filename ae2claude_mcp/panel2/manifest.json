@@ -482,7 +482,7 @@
         "down",
         "stagger"
       ],
-      "description": "用面板原有部位参数制作木偶呼吸，或对已选木偶点位移、错帧。",
+      "description": "部位模式在所选木偶点的位置写三个关键帧，并用循环表达式替换原表达式，包括原有 AutoSway 绑定。up、down 用于位移，stagger 用于错帧。",
       "source": "puppet-breath.jsx"
     },
     {

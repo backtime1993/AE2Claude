@@ -81,3 +81,16 @@ def test_incomplete_png_preserves_receipt(monkeypatch):
     receipt = mobar.execute("export-png", confirm=True)
     assert not receipt["ok"] and receipt["outcome"] == "inspect"
     assert receipt["detail"]["path"] == "test.png"
+
+
+def test_launcher_help_without_site_packages():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    launcher = Path(__file__).resolve().parents[1] / "ae2claude"
+    result = subprocess.run(
+        [sys.executable, "-S", str(launcher), "help", "mobar", "white-flash"],
+        capture_output=True, check=True,
+    )
+    assert b"ae_mobar_white_flash" in result.stdout
