@@ -84,6 +84,7 @@ def test_incomplete_png_preserves_receipt(monkeypatch):
 
 
 def test_launcher_help_without_site_packages():
+    import os
     import subprocess
     import sys
     from pathlib import Path
@@ -91,9 +92,11 @@ def test_launcher_help_without_site_packages():
     launcher = Path(__file__).resolve().parents[1] / "ae2claude"
     result = subprocess.run(
         [sys.executable, "-S", str(launcher), "help", "mobar", "white-flash"],
-        capture_output=True, check=True,
+        capture_output=True, check=True, env=dict(os.environ, PYTHONIOENCODING="cp1252"),
     )
-    assert b"ae_mobar_white_flash" in result.stdout
+    help_item = json.loads(result.stdout.decode("utf-8"))
+    assert help_item["name"] == "闪白转场"
+    assert help_item["example"]["name"] == "ae_mobar_white_flash"
 
 
 def test_builtin_cosine_without_a_local_panel(tmp_path, monkeypatch):

@@ -237,6 +237,9 @@ def dispatch(args: argparse.Namespace) -> Any:
 
 
 def main() -> None:
+    # Programs consuming CLI output receive UTF-8 on every Windows locale.
+    if not sys.stdout.isatty() and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = build_parser()
     args = parser.parse_args()
     if args.command == "help" and args.topic is None:
