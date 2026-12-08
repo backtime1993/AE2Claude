@@ -106,7 +106,7 @@ function Get-Command {{
 function Invoke-ReviewUv {{
     Add-Content -LiteralPath (Join-Path $global:reviewRoot 'calls.txt') -Value ('uv '+($args -join ' '))
     $global:LASTEXITCODE=0
-    if (($args -contains 'unittest') -and $global:reviewFailTests) {{ $global:LASTEXITCODE=9 }}
+    if (($args -contains 'pytest') -and $global:reviewFailTests) {{ $global:LASTEXITCODE=9 }}
 }}
 function Invoke-ReviewNpm {{
     Add-Content -LiteralPath (Join-Path $global:reviewRoot 'calls.txt') -Value ('npm '+($args -join ' '))
@@ -136,7 +136,7 @@ exit $LASTEXITCODE
             second = self.run_sync(base)
             self.assertEqual(second.returncode, 2, second.stdout + second.stderr)
             calls = (base / 'calls.txt').read_text()
-            self.assertEqual(calls.count('unittest'), 2)
+            self.assertEqual(calls.count('uv run --locked --group test'), 2)
             self.assertEqual(calls.count('INSTALL'), 1)
             checkpoint = json.loads((base / 'state/last-auto-validation.json').read_text(encoding='utf-8-sig'))
             self.assertEqual(checkpoint['head'], '1234567890abcdef')
@@ -145,7 +145,7 @@ exit $LASTEXITCODE
             third = self.run_sync(base)
             self.assertEqual(third.returncode, 2, third.stdout + third.stderr)
             calls = (base / 'calls.txt').read_text()
-            self.assertEqual(calls.count('unittest'), 2)
+            self.assertEqual(calls.count('uv run --locked --group test'), 2)
             self.assertEqual(calls.count('INSTALL'), 2)
 
 

@@ -80,8 +80,7 @@ try {
 
     if ($validationRequired) {
         $uv = (Get-Command uv -ErrorAction Stop).Source
-        Invoke-Checked -FilePath $uv -Arguments @('sync', '--locked', '--project', $ProjectRoot) -Label 'uv sync' | Out-Null
-        Invoke-Checked -FilePath $uv -Arguments @('run', '--project', $ProjectRoot, 'python', '-m', 'unittest', 'discover', '-s', (Join-Path $ProjectRoot 'tests'), '-v') -Label 'Python tests' | Out-Null
+        Invoke-Checked -FilePath $uv -Arguments @('run', '--locked', '--group', 'test', '--project', $ProjectRoot, 'python', '-m', 'pytest', (Join-Path $ProjectRoot 'tests'), '-q') -Label 'Python tests' | Out-Null
 
         $pinRoot = Join-Path $ProjectRoot 'extensions\pin-clicker'
         $npm = (Get-Command npm.cmd -ErrorAction Stop).Source
