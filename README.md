@@ -13,7 +13,7 @@
 - 原生批量关键帧按合成帧网格吸附，frame_policy=strict 会拒绝非整数帧。运动检查报告偏移位置。MoBar 预检返回 guard，执行时以 expected_guard 传回，关键帧和属性命令必须使用该保护。
 
 
-[5.0 改动、兼容性与实测](docs/AE2Claude-5.0.md) · [5.1 Windows 安装包](https://github.com/backtime1993/AE2Claude/releases/tag/v5.1.1)。
+[5.0 改动、兼容性与实测](docs/AE2Claude-5.0.md) · [Windows 最新版下载](https://github.com/backtime1993/AE2Claude/releases/latest)。
 5.0 在 Windows x64、Python 3.12、AE 2025 25.6.4x3 及 Beta 27.0x63 上验收。4.x 的实机记录包括 AE 2025 25.6.4x3 和 Beta 27.0x58。
 AE 2026（26.x）已加入安装目标及窗口识别；当前机器未发现正式版安装，真机加载待验证。
 
@@ -63,7 +63,7 @@ Agent 可以用中文名、面板编号或英文命令查询。运行时使用�
 
 - `ae2claude mobar help 闪白` 查找命令，`ae2claude help mobar white-flash` 显示调用示例。
 - `ae2claude mobar context` 读取合成、所选图层、属性路径和所选关键帧。通过 `mobar select --help` 可按合成与图层 ID 设置选择。属性路径使用 match name 或从 1 开始的索引。
-- MCP 先用 `ae_tools(query="闪白")` 查询，然后通过 `ae_invoke` 调用 `ae_mobar_white_flash`。传入 `dry_run=true` 可检查当前选择。传入 `expected_comp_id` 和 `expected_layer_ids` 可防止切换合成或图层后误操作。
+- MCP 先用 `ae_tools(query="闪白")` 查询，然后通过 `ae_invoke` 调用 `ae_mobar_white_flash`。传入 `dry_run=true` 可检查当前选择。执行属性或关键帧命令时，将预检返回的 `guard` 原样传给 `expected_guard`。传入 `expected_comp_id` 和 `expected_layer_ids` 可防止切换合成或图层后误操作。
 - `ae_mobar_help` 列出已封装命令及仅适合手动操作的条目。Cosine 摇荡优先使用可用的原预设，也支持内置可调控件。Elastic 弹性使用本机已审阅的面板预设，GrowBounds 需安装对应效果。
 
 ## Skill 与 PV 检查
