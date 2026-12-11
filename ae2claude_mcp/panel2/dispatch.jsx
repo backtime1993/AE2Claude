@@ -16,10 +16,14 @@
                     path.unshift(parent.propertyType===PropertyType.INDEXED_GROUP ? current.propertyIndex : current.matchName);
                     current=parent;
                 }
-                props.push({layer_id:current.id,path:path,name:p.name,matchName:p.matchName,selectedKeys:selected || []});
+                var frames=[];
+                for(var k=0;selected && k<selected.length;k++)frames.push(p.keyTime(selected[k]));
+                props.push({layer_id:current.id,path:path,name:p.name,matchName:p.matchName,selectedKeys:selected || [],keyTimes:frames});
             }
         }
-        return {compId:comp ? comp.id : null, compName:comp ? comp.name : null, layerIds:layers,
+        var guard=JSON.stringify([app.project.file?app.project.file.fsName:null,app.project.revision,
+            comp?comp.id:null,comp?comp.time:null,layers,props]);
+        return {guard:guard,compId:comp ? comp.id : null, compName:comp ? comp.name : null, layerIds:layers,
                 selectedProperties:props, selectedKeyCount:keys, projectItems:app.project.numItems,
                 numLayers:comp ? comp.numLayers : 0, time:comp ? comp.time : null, revision:app.project.revision};
     }
@@ -27,6 +31,10 @@
     if (cfg.contextOnly) return JSON.stringify(before);
     function reject(reason) { return JSON.stringify({ok:false,command:cfg.id,error:reason,outcome:"not_started",context:before}); }
     if (cfg.scope !== "project" && !comp) return reject("no_active_comp");
+    if (cfg.expectedGuard!=null && cfg.expectedGuard!==before.guard) return reject("selection_or_project_changed");
+    if (!cfg.dryRun && !cfg.expectedGuard && (cfg.scope==="keys" || cfg.scope==="property" ||
+        (cfg.scope==="wide" && before.selectedProperties.length) || cfg.id==="elastic"))
+        return reject("expected_guard_required");
     if (cfg.compId !== null && cfg.compId !== before.compId) return reject("active_comp_changed");
     if (cfg.layerIds !== null && before.layerIds.slice().sort().join(",") !== cfg.layerIds.slice().sort().join(",")) return reject("layer_selection_changed");
     if ((cfg.scope === "layers" || cfg.mode === "layers") && !before.layerIds.length) return reject("select_layers");
@@ -46,8 +54,9 @@
         }
         if (cfg.mode==="original" && !cfg.useOriginal) return reject("animation_composer_cosine_preset_unavailable");
     }
-    if (cfg.dryRun && (cfg.id!=="cosine-sway" || cfg.useOriginal))
-        return JSON.stringify({ok:true,command:cfg.id,mode:cfg.mode,outcome:"plan",context:before,
+    var keyCommand=cfg.id==="shift-keys" || cfg.id==="align-keys" || cfg.id==="key-at-cti";
+    if (cfg.dryRun && !keyCommand && (cfg.id!=="cosine-sway" || cfg.useOriginal))
+        return JSON.stringify({ok:true,command:cfg.id,mode:cfg.mode,outcome:"plan",context:before,guard:before.guard,
             detail:cfg.useOriginal?{backend:"panel_preset"}:null});
 
     var __mode__=cfg.mode, panelKeys={ctrlKey:cfg.mode==="ctrl", altKey:cfg.mode==="alt",shiftKey:false};
@@ -96,7 +105,12 @@
         if(detail && detail.ok===false) problem=detail.error||detail.message||"command_failed";
         if(typeof detail==="string" && (/^(no_|invalid_|error|time_outside_comp|empty_range)/i.test(detail) ||
             (cfg.id==="white-flash" && detail!=="white_flash_created"))) problem=detail;
-        return JSON.stringify({ok:!problem,command:cfg.id,mode:cfg.mode,outcome:detail && detail.outcome ? detail.outcome : problem?"inspect":cfg.planSelection?"plan":"executed",
+        var outcome="executed";
+        if(cfg.planSelection || cfg.dryRun)outcome="plan";
+        if(problem)outcome="inspect";
+        if(detail && detail.outcome)outcome=detail.outcome;
+        if(problem && (cfg.planSelection || cfg.dryRun))outcome="not_started";
+        return JSON.stringify({ok:!problem,command:cfg.id,mode:cfg.mode,guard:before.guard,outcome:outcome,
             error:problem,detail:detail===undefined?null:detail,before:before,after:after});
     } catch(e) {
         return JSON.stringify({ok:false, command:cfg.id, error:String(e),outcome:"inspect",before:before});

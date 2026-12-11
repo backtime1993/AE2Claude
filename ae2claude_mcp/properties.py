@@ -148,7 +148,8 @@ def property_batch(
         )
         for item in normalized
     )
-    if backend == "jsx" or (backend == "auto" and not native_values):
+    timed_write = any(op["action"] == "set" and op.get("time") is not None for op in normalized)
+    if backend == "jsx" or (backend == "auto" and (not native_values or timed_write)):
         return _property_batch_jsx(
             bridge, selector, normalized, dry_run, undo_name, fail_fast
         )
@@ -243,6 +244,15 @@ function validate(p,op,plannedKeys){
         throw new Error('not_a_value_property');
     if(op.action!=='set')return;
     var timed=op.time!==null&&op.time!==undefined;
+    if(timed){
+        var f=Math.round(op.time/c.frameDuration), target=f*c.frameDuration;
+        var dest="frame:"+propertyKey(p)+":"+f;
+        if(plannedKeys[dest])throw new Error('duplicate_frame_destination');
+        if(p.numKeys && Math.abs(op.time/c.frameDuration-f)>0.001 &&
+           Math.abs(p.keyTime(p.nearestKeyIndex(target))/c.frameDuration-f)<=0.001)
+            throw new Error('snap_destination_occupied');
+        plannedKeys[dest]=true;op.time=target;op.frame=f;
+    }
     if(timed&&!p.canVaryOverTime)throw new Error('property_cannot_animate');
     if(!timed&&(p.numKeys>0||plannedKeys[propertyKey(p)]))throw new Error('animated_property_requires_time');
     var v=op.value,t=p.propertyValueType,n=0;
@@ -283,7 +293,12 @@ try{
             var t=item.time===null||item.time===undefined?c.time:item.time;
             if(item.action==='get')out[i].value=safe(p.valueAtTime(t,item.preExpression));
             else{var value=item.value;if(p.propertyValueType===PropertyValueType.TEXT_DOCUMENT){value=p.valueAtTime(t,true);value.text=item.value;}
-                if(item.time===null||item.time===undefined)p.setValue(value);else p.setValueAtTime(item.time,value);}}
+                if(item.time===null||item.time===undefined)p.setValue(value);else{
+                    p.setValueAtTime(item.time,value);
+                    if(!p.numKeys||Math.abs(p.keyTime(p.nearestKeyIndex(item.time))/c.frameDuration-item.frame)>0.001)
+                        throw new Error('key_readback_failed');
+                    out[i].verifiedFrame=item.frame;
+                }}}
         catch(inner){out[i].ok=false;out[i].error=String(inner);if(cfg.failFast){
             for(var j=i+1;j<out.length;j++)if(out[j].ok)out[j]=skipped(j,'skipped_after_failure');break;}}
     }

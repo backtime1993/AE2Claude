@@ -2,7 +2,17 @@
 
 让 AI 通过 MCP、命令行或 Python 操控 After Effects：读取工程、编辑图层与关键帧、运行 JSX、预览画面。
 
-**当前版本：AE2Claude 5.1.1**。
+**当前版本：AE2Claude 5.2.0**。
+
+## 镜头修改与验收
+
+- 通过 MCP 调用 ae_edit_shot，指定合成 ID 和与 ae_apply_plan 相同的操作数组。默认预检，将返回的 expected 原样传回并设置 dry_run=false 执行。CLI 使用 ae2claude edit-shot 读取 JSON 方案，增加 --apply 才执行。
+- 执行前复制已保存的工程。有未保存编辑时会停止，仅明确同意先保存当前工程时使用 save_current_aep 或 --save-current-aep。修改结果留在 AE 中供验收。遇到部分完成或结果未知，先回读工程，勿自动重试。
+- 支持按关键帧自动取样或指定 1 至 8 个从零开始的帧号。返回前后拼图、逐帧差异、曲线关键帧回读数量及完整工作区状态。抽样和阈值差异仅供辅助判断。
+- 多帧预览指定 purpose=motion 时自动选择降采样倍率，purpose=detail 配合 roi 做原尺寸局部检查，purpose=source 保留完整 PNG。省略用途时按区域自动选择，传 null 沿用原有手动模式。
+- 原生批量关键帧按合成帧网格吸附，frame_policy=strict 会拒绝非整数帧。运动检查报告偏移位置。MoBar 预检返回 guard，执行时以 expected_guard 传回，关键帧和属性命令必须使用该保护。
+
+
 [5.0 改动、兼容性与实测](docs/AE2Claude-5.0.md) · [5.1 Windows 安装包](https://github.com/backtime1993/AE2Claude/releases/tag/v5.1.1)。
 5.0 在 Windows x64、Python 3.12、AE 2025 25.6.4x3 及 Beta 27.0x63 上验收。4.x 的实机记录包括 AE 2025 25.6.4x3 和 Beta 27.0x58。
 AE 2026（26.x）已加入安装目标及窗口识别；当前机器未发现正式版安装，真机加载待验证。

@@ -53,12 +53,60 @@ def review_times(times: list[float] | None, start: float | None,
     return values
 
 
+def preview_plan(width, height, count, *, purpose, available, roi=None, max_width=1600,
+                 force_native=False, downsample=1, layer_id=0):
+    """Budget raw RGBA before dispatch. A preview-width limit only affects postprocessing."""
+    if purpose not in ("motion", "detail", "source"):
+        raise ValueError("purpose must be motion, detail or source")
+    if not 1 <= count <= 16 or not 1 <= downsample <= 16:
+        raise ValueError("invalid preview count or downsample")
+    if roi and (len(roi) != 4 or not all(type(x) is int for x in roi) or
+                not 0 <= roi[0] < roi[2] <= width or not 0 <= roi[1] < roi[3] <= height):
+        raise ValueError("invalid ROI in composition pixels")
+    if (roi and (layer_id or downsample != 1)) or (purpose != "motion" and downsample != 1):
+        raise ValueError("detail and ROI require full resolution; layer ROI is unsupported")
+    if purpose == "source" and (roi or force_native or layer_id):
+        raise ValueError("source PNG requires whole-composition capture")
+    if (roi or force_native or layer_id or downsample != 1) and not available:
+        raise ValueError("native_preview_unavailable")
+    w, h = (roi[2]-roi[0], roi[3]-roi[1]) if roi else (width, height)
+    if roi and (w > 4096 or h > 4096):
+        raise ValueError("select a detail region up to 4096 pixels per side")
+    native = available and purpose != "source" and (purpose == "motion" or bool(roi) or force_native or bool(layer_id))
+    factor = downsample
+    budget = 32 * 1024 * 1024
+    def size():
+        return math.ceil(w/factor) * math.ceil(h/factor) * 4
+    if native and not roi and downsample == 1 and purpose == "motion" and not force_native:
+        while factor < 16 and (size()*count > budget or math.ceil(max(w,h)/factor) > min(max_width, 960)):
+            factor += 1
+    limit = budget // size() if native else count
+    if not limit:
+        raise ValueError("frame exceeds native budget; use a smaller ROI or source PNG")
+    return dict(purpose=purpose, native=native, downsample=factor, batchSize=min(count,limit),
+                maxWidth=max(320,w) if roi else max_width, roi=roi,
+                rawBytesPerFrame=size() if native else None)
+
+
+def composition_state(ae, comp_id):
+    if type(comp_id) is not int or comp_id < 0:
+        raise ValueError("invalid comp_id")
+    return json.loads(ae.run_jsx("""(function(id){
+        var p=app.project,c=id?p.itemByID(id):p.activeItem;
+        if(!(c instanceof CompItem))throw Error("no_target_comp");
+        return JSON.stringify({project:p.file?p.file.fsName:null,revision:p.revision,dirty:p.dirty,
+          activeId:p.activeItem?p.activeItem.id:null,compId:c.id,width:c.width,height:c.height,
+          duration:c.duration,time:c.time,step:c.frameDuration,workArea:[c.workAreaStart,c.workAreaDuration]});
+    })(%d)""" % comp_id))
+
+
 def capture_frames(ae: Any, *, times: list[float] | None = None,
                    start: float | None = None, end: float | None = None,
                    count: int = 6, max_width: int = 1600,
                    grid_max_side: int = 1600, comp_id: int = 0, native: bool = False,
                    downsample: int = 1, roi: list[int] | None = None, layer_id: int = 0,
-                   sampling: str | None = None, display: bool = False, sheets=None) -> dict[str, Any]:
+                   sampling: str | None = None, display: bool = False, sheets=None,
+                   purpose: str | None = None, state: dict | None = None) -> dict[str, Any]:
     if sampling is not None:
         if sampling not in {"work_area", "markers"} or times is not None or start is not None or end is not None or not 2 <= count <= 16:
             raise ValueError("Use work_area or markers with count 2..16 and no explicit times")
@@ -76,8 +124,24 @@ def capture_frames(ae: Any, *, times: list[float] | None = None,
         raise ValueError("max_width must be 320-4096; grid_max_side must be 320-2048")
     require_enabled()
     tiles=[]
-    frames = batch_preview(ae,values,comp_id=comp_id,max_width=max_width,downsample=downsample,
-                           roi=roi,layer_id=layer_id,native=native,display=display,tiles=tiles)
+    plan = None
+    if purpose is not None:
+        state = state or composition_state(ae, comp_id)
+        comp_id = state["compId"]
+        available = "render_frames" in ae.health.get("features", {}).get("nativeOperations", [])
+        plan = preview_plan(state["width"], state["height"], len(values), purpose=purpose,
+                            available=available, roi=roi, max_width=max_width,
+                            downsample=downsample, layer_id=layer_id, force_native=native or display)
+        native, downsample, max_width = plan["native"], plan["downsample"], plan["maxWidth"]
+    size = plan["batchSize"] if plan else len(values)
+    frames = []
+    for offset in range(0, len(values), size):
+        require_enabled()
+        frames.extend(batch_preview(ae, values[offset:offset+size], comp_id=comp_id,
+                                    max_width=max_width, downsample=downsample, roi=roi,
+                                    layer_id=layer_id, native=native, display=display, tiles=tiles))
+    if size < len(values) and composition_state(ae, comp_id) != state:
+        raise RuntimeError("project_changed_during_capture")
     require_enabled()
     if len(frames)!=len(values) or any((x["compId"],x["width"],x["height"])!=(frames[0]["compId"],frames[0]["width"],frames[0]["height"]) for x in frames):
         raise RuntimeError("inconsistent frame batch")
@@ -110,7 +174,9 @@ def capture_frames(ae: Any, *, times: list[float] | None = None,
     grid = {**_artifact(sheet, "grid"), "columns": columns, "rows": rows, "cells": cells}
     capture_id = uuid.uuid4().hex
     result = {"ok": True, "captureId": capture_id, "frames": frames, "grid": grid,
-              "note": "Frames sampled in one host dispatch. Preview pixels may be resized and converted to 8-bit."}
+              "note": "Preview pixels may be resized and converted to 8-bit."}
+    if plan:
+        result["previewPlan"] = {**plan, "batches": math.ceil(len(values)/size)}
     manifest = preview_root() / f"capture-{capture_id}.json"
     manifest.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
     return result

@@ -225,6 +225,12 @@ def review_keyframes(keys: list[dict], fps: float, target: dict) -> list[dict]:
         findings.append(_finding(code, message, severity, target=target, keyIndex=key.get("index")))
     previous = None
     for key in keys:
+        position = key["time"] * fps
+        nearest = math.floor(position + 0.5)
+        if abs(position - nearest) > 0.001:
+            findings.append(_finding("off-grid-key", "Key lies between composition frames", "error",
+                                     target=target, keyIndex=key.get("index"), frame=position,
+                                     nearestFrame=nearest, offsetFrames=position-nearest))
         incoming, outgoing = key.get("inInterpolation"), key.get("outInterpolation")
         if incoming not in (1, 2, 3) or outgoing not in (1, 2, 3):
             add("interpolation-unavailable", "Unrecognized interpolation enum", key, "info")

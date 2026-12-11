@@ -67,6 +67,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     from .mobar_surface import add_cli
     add_cli(sub)
+    shot = sub.add_parser("edit-shot", help="checkpoint, edit, verify and compare one saved composition")
+    shot.add_argument("file", help="JSON shot plan or - for stdin")
+    shot.add_argument("--apply", action="store_true", help="perform the edit; default is preflight")
+    shot.add_argument("--save-current-aep", action="store_true")
+    shot.add_argument("--confirm", action="store_true")
     sub.add_parser("status", help="live bridge, project, and comp status")
 
     skills = sub.add_parser("skills", help="discover versioned Skill metadata without contacting AE")
@@ -170,6 +175,10 @@ def dispatch(args: argparse.Namespace) -> Any:
                                  confirm=args.confirm, dry_run=args.dry_run)
         return prepare_skill(args.skill_command, args.project_dir, args.user_dir,
                              include_context=not args.offline)
+    if args.command == "edit-shot":
+        from .shot import edit_shot
+        plan = _read_json_document(args.file)
+        return edit_shot(**plan, dry_run=not args.apply, save_current_aep=args.save_current_aep, confirm=args.confirm)
     if args.command == "batch":
         return execute_batch(
             _read_json_document(args.file),

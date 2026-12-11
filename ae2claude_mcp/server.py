@@ -15,7 +15,7 @@ from . import __version__
 from .catalog import prepare_script, resolve_script, search_scripts
 from .agent_runtime import EVENTS, JOBS, execute_batch
 from .capabilities import capabilities
-from .checkpoints import create_checkpoint, list_checkpoints, revert_checkpoint
+from .checkpoints import create_checkpoint, list_checkpoints, protected_checkpoint, revert_checkpoint
 from .previews import render_preview
 from . import script_library, mobar
 from .mobar_surface import make_tool
@@ -44,7 +44,7 @@ class BridgeMCP(FastMCP):
             return all_tools
         names = {"ae_tools","ae_invoke","ae_overview","ae_native_status","ae_batch","ae_snapshot_diff",
                  "ae_preview_frames","ae_compare_frames","ae_production","ae_prepare_image","ae_capabilities",
-                 "ae_events","ae_apply_plan","ae_skill_run","ae_checkpoint","ae_task"}
+                 "ae_events","ae_apply_plan","ae_edit_shot","ae_skill_run","ae_checkpoint","ae_task"}
         return [t for t in all_tools if t.name in names]
 
 mcp = BridgeMCP(
@@ -231,13 +231,13 @@ def ae_native_keyframes(layer_id: int, path: list[str | int], comp_id: int = 0,
 @mcp.tool()
 def ae_set_native_keyframes(layer_id: int, path: list[str | int], keyframes: list[dict[str, Any]],
                              comp_id: int = 0, dry_run: bool = True,
-                             undo_name: str = "AE2Claude Native Keyframes", confirm: bool = False) -> dict[str, Any]:
-    """Bulk add/update 1..4096 sorted {time,value} keys with one SDK undo group. Defaults to dry-run. Existing keys at supplied times are updated; colors require RGBA. Does not change dimension separation or existing interpolation."""
+                             undo_name: str = "AE2Claude Native Keyframes", confirm: bool = False, frame_policy: str = "snap") -> dict[str, Any]:
+    """Snap seconds to integer frames or set frame_policy=strict to reject off-grid times. Verify writes. Bulk add/update 1..4096 sorted {time,value} keys with one SDK undo group. Defaults to dry-run. Existing keys at supplied times are updated; colors require RGBA. Does not change dimension separation or existing interpolation."""
     require_enabled()
     if not dry_run:
         authorize("write", confirm=confirm)
     with bridge() as ae:
-        return ae.set_native_keyframes(layer_id, path, keyframes, comp_id, dry_run, undo_name)
+        return ae.set_native_keyframes(layer_id, path, keyframes, comp_id, dry_run, undo_name, frame_policy)
 
 
 @mcp.tool()
@@ -646,11 +646,20 @@ def ae_exec(
     timeout_ms = _sync_script_timeout(timeout_ms)
     with bridge() as ae:
         checkpoint = (
-            create_checkpoint(ae, checkpoint_label)
-            if checkpoint_label
+            protected_checkpoint(ae, checkpoint_label)
+            if checkpoint_label is not None
             else None
         )
-        result = ae.run_jsx(code, timeout=timeout_ms)
+        script = code
+        if checkpoint:
+            source = json.dumps(checkpoint["sourceProjectPath"])
+            revision = json.dumps(checkpoint["revision"])
+            script = (
+                f'if(!app.project.file || app.project.file.fsName!==new File({source}).fsName || '
+                f'app.project.dirty!==false || app.project.revision!=={revision}) '
+                'throw Error("project_changed_after_checkpoint");\n' + code
+            )
+        result = ae.run_jsx(script, timeout=timeout_ms)
     error = bridge_result_error("run_jsx", result)
     return {"ok": error is None, **({"error": error} if error is not None else {}),
             "checkpoint": checkpoint, "result": result,
@@ -716,15 +725,18 @@ def ae_preview_frames(
     max_width: int = 1600, grid_max_side: int = 1600, comp_id: int = 0,
     native: bool = False, downsample: int = 1, roi: list[int] | None = None,
     layer_id: int = 0, sampling: str | None = None, display: bool = False,
+    purpose: str | None = "auto",
 ) -> CallToolResult:
-    """Capture 1-16 active-comp frames, or sample start/end/count; return labeled grid and persistent capture ID. Heavy comps: request fewer frames per call."""
+    """Capture 1-16 frames. Use purpose=motion for automatic fast sampling, detail with [left,top,right,bottom] ROI for full-resolution pixels or source for full PNGs. Auto picks detail for ROI and motion for full compositions. Use null for the legacy manual mode."""
     from .frame_review import capture_frames
     require_enabled()
     sheets=[]
+    if purpose == "auto":
+        purpose = "detail" if roi else "motion"
     with bridge() as ae:
         result = capture_frames(ae, times=times, start=start, end=end, count=count,
                                 max_width=max_width, grid_max_side=grid_max_side, comp_id=comp_id,
-                                native=native,downsample=downsample,roi=roi,layer_id=layer_id,sampling=sampling,display=display,sheets=sheets)
+                                native=native,downsample=downsample,roi=roi,layer_id=layer_id,sampling=sampling,display=display,sheets=sheets,purpose=purpose)
     from .model_images import prepare_image
     return _image_result(result,[prepare_image(result["grid"]["path"],pixels=sheets[0])])
 
@@ -821,13 +833,28 @@ from .authoring import Actions
 def ae_apply_plan(comp_id: int, operations: list[dict], dry_run: bool = True,
                   expected: dict | None = None, undo_name: str = "AE2Claude", confirm: bool = False) -> dict:
     """Create layers and curves across one comp in one undo group. Named @refs, integer frames, AE ease in percent. Pass snapshot.expected to detect concurrent changes."""
-    from .authoring import apply
+    from .authoring import apply, plan_risk
     require_enabled()
     items=[o.model_dump() if hasattr(o,"model_dump") else o for o in operations]
     if not dry_run:
-        authorize("destructive" if any(x.get("op") in ("preset","expression") or x.get("action")=="delete" for x in items) else "write",confirm=confirm)
+        authorize(plan_risk(items),confirm=confirm)
     with bridge() as ae:
         return apply(ae,comp_id,items,dry_run,expected,undo_name)
+
+
+@mcp.tool(structured_output=False)
+def ae_edit_shot(comp_id: int, operations: list[dict], dry_run: bool = True,
+                 expected: dict | None = None, frames: list[int] | None = None,
+                 roi: list[int] | None = None, save_current_aep: bool = False,
+                 undo_name: str = "AE2Claude Shot", confirm: bool = False) -> CallToolResult:
+    """Edit one saved comp with ae_apply_plan operations. Preflight returns expected. Apply with dry_run=false for a checkpoint, one undo, frame checks, full work area and A/B grids. Optional 1..8 frame numbers or source-pixel ROI. Saving dirty edits requires explicit consent. Never retry an uncertain write."""
+    from .shot import edit_shot
+    result = edit_shot(comp_id, operations, dry_run=dry_run, expected=expected, frames=frames, roi=roi,
+                       save_current_aep=save_current_aep, undo_name=undo_name, confirm=confirm)
+    try:
+        return _review_result(result, [result[k]["grid"] for k in ("before","after") if k in result])
+    except Exception as exc:
+        return _image_result({**result, "imageWarning": str(exc)}, [])
 
 
 @mcp.tool()
@@ -901,7 +928,7 @@ async def ae_tools(query: str = "") -> dict:
     """Search bridge actions and MoBar User Panel 2 help by Chinese name or ID, e.g. 闪白、木偶、关键帧、工作区. Use the exact tool name for its schema, then ae_invoke to run it."""
     values=await FastMCP.list_tools(mcp)
     panel_matches = {mobar.tool_name(e) for e in mobar.manifest()["commands"] if query and mobar.matches(e, query)}
-    if query=="ae_apply_plan":
+    if query in ("ae_apply_plan","ae_edit_shot"):
         from pydantic import TypeAdapter
         schema=TypeAdapter(Actions).json_schema()
         entry=next(v for v in values if v.name==query)

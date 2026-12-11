@@ -96,6 +96,7 @@ def help_for(query: str = "") -> dict:
         args = {"mode": exact["modes"][0]}
         info = {
             "mode": exact["modes"],
+            "expected_guard": "传入预检或 context 返回的 guard。按属性或关键帧操作必须传入，切换工程、选区或时间后重新预检。",
             "expected_comp_id": "可选。执行前核对活动合成 ID。",
             "expected_layer_ids": "可选。必须与当前所选层 ID 集合完全一致。",
             "dry_run": "仅回读目标并检查前置条件。",
@@ -206,6 +207,7 @@ def execute(
     *,
     dry_run: bool = False,
     confirm: bool = False,
+    expected_guard: str | None = None,
     expected_comp_id: int | None = None,
     expected_layer_ids: list[int] | None = None,
     whole_comp: bool = False,
@@ -223,6 +225,8 @@ def execute(
     def valid_id(v):
         return type(v) is int and 0 < v <= 0xFFFFFFFF
 
+    if expected_guard is not None and (not isinstance(expected_guard, str) or not expected_guard):
+        raise ValueError("invalid expected_guard")
     if expected_comp_id is not None and not valid_id(expected_comp_id):
         raise ValueError("invalid expected_comp_id")
     if expected_layer_ids is not None and (
@@ -258,6 +262,7 @@ def execute(
         scope=entry["scope"],
         risk=entry["risk"],
         dryRun=dry_run,
+        expectedGuard=expected_guard,
         compId=expected_comp_id,
         layerIds=expected_layer_ids,
         whole=whole_comp,

@@ -1,7 +1,7 @@
 return (function () {
     var SCRIPT_NAME = "Align Keys to Current Time - Preserve Interpolation";
 
-    app.beginUndoGroup(SCRIPT_NAME);
+    // The dispatcher owns the undo group.
 
     try {
         var comp = app.project.activeItem;
@@ -11,7 +11,8 @@ return (function () {
             return;
         }
 
-        var targetTime = comp.time;
+        var step=comp.frameDuration;
+        var targetTime = Math.round(comp.time/step)*step;
         var props = comp.selectedProperties;
         var jobs = [];
 
@@ -40,7 +41,10 @@ return (function () {
             var captured = [];
 
             for (var k = 0; k < selectedKeys.length; k++) {
-                captured.push(captureKey(prop, selectedKeys[k]));
+                var capturedKey=captureKey(prop, selectedKeys[k]);
+                if (Math.abs(capturedKey.time/step-Math.round(capturedKey.time/step))>0.001)
+                    return {ok:false,outcome:"not_started",error:"off_grid_source_key"};
+                captured.push(capturedKey);
             }
 
             jobs.push({
@@ -56,15 +60,25 @@ return (function () {
         }
 
         if (cfg.id === "shift-keys" || ctrlRequested()) {
-            shiftKeysAsGroup(jobs, targetTime);
-            return;
+            return shiftKeysAsGroup(jobs, targetTime);
         }
 
+        // Check all destinations before the first removal, including default merge mode.
+        for (var j=0;j<jobs.length;j++) {
+            var job=jobs[j],existing=findKeyAtTime(job.prop,targetTime);
+            if(existing && !containsIndex(job.indexes,existing))
+                return {ok:false,outcome:"not_started",error:"unselected_destination_key"};
+            job.total=job.prop.numKeys;
+        }
+        if(cfg.dryRun)return {ok:true,outcome:"plan",properties:jobs.length};
         var finalSelection = [];
 
         for (var j = 0; j < jobs.length; j++) {
             var movedIndex = moveKeysToTime(jobs[j].prop, jobs[j].indexes, jobs[j].keys, targetTime);
 
+            if (!movedIndex || jobs[j].prop.numKeys!==jobs[j].total-jobs[j].indexes.length+1 ||
+                findKeyAtTime(jobs[j].prop,targetTime)!==movedIndex)
+                throw Error("key_merge_readback_failed");
             if (movedIndex > 0) {
                 finalSelection.push({
                     prop: jobs[j].prop,
@@ -74,14 +88,10 @@ return (function () {
         }
 
         for (var s = 0; s < finalSelection.length; s++) {
-            safeRun(function () {
-                finalSelection[s].prop.setSelectedAtKey(finalSelection[s].index, true);
-            });
+            finalSelection[s].prop.setSelectedAtKey(finalSelection[s].index, true);
         }
     } catch (err) {
         alert("脚本运行失败：\n" + err.toString());
-    } finally {
-        app.endUndoGroup();
     }
 
     function ctrlRequested() {
@@ -97,7 +107,7 @@ return (function () {
             for (k = 0; k < jobs[j].keys.length; k++) first = Math.min(first, jobs[j].keys[k].time);
         }
         var delta = cfg.id === "shift-keys" ? cfg.frames * comp.frameDuration : targetTime - first;
-        if (Math.abs(delta) < 0.0000001) return;
+        if (Math.abs(delta) < 0.0000001) return {ok:true,outcome:cfg.dryRun?"plan":"unchanged"};
 
         // Preflight every property before any mutation.
         for (j = 0; j < jobs.length; j++) {
@@ -108,20 +118,19 @@ return (function () {
                 key.wasSelected = containsIndex(job.indexes, k);
                 job.original.push(key);
                 if (key.roving === true && job.indexes.length !== p.numKeys) {
-                    alert("Ctrl 对齐已取消：属性包含游动关键帧，请选中该属性的全部关键帧，以免自动重算间隔。");
-                    return;
+                    return {ok:false,outcome:"not_started",error:"select_all_roving_keys"};
                 }
                 if (!key.wasSelected) {
                     for (q = 0; q < job.keys.length; q++) {
-                        if (Math.abs(key.time - (job.keys[q].time + delta)) <= 0.0000001) {
-                            alert("Ctrl 对齐已取消：目标位置已有未选中的关键帧。没有移动或覆盖任何关键帧。");
-                            return;
+                        if (Math.abs(key.time - (job.keys[q].time + delta)) <= step*0.001) {
+                            return {ok:false,outcome:"not_started",error:"unselected_destination_key"};
                         }
                     }
                 }
             }
         }
 
+        if(cfg.dryRun)return {ok:true,outcome:"plan",properties:jobs.length};
         var touched = [];
         try {
             for (j = 0; j < jobs.length; j++) {
@@ -133,7 +142,7 @@ return (function () {
                 }
                 for (k = job.indexes.length - 1; k >= 0; k--) p.removeKey(job.indexes[k]);
                 for (k = 0; k < job.keys.length; k++) {
-                    p.setValueAtTime(job.keys[k].time + delta, job.keys[k].value);
+                    p.setValueAtTime(Math.round((job.keys[k].time+delta)/step)*step,job.keys[k].value);
                 }
                 // Removing keys can change neighbouring easing, so restore every original key's style.
                 for (k = 0; k < job.original.length; k++) {
@@ -236,7 +245,9 @@ return (function () {
         }
 
         applyKey(prop, newIndex, keyToKeep);
-
+        if (prop.keyInInterpolationType(newIndex)!==keyToKeep.inInterp ||
+            prop.keyOutInterpolationType(newIndex)!==keyToKeep.outInterp)
+            throw Error("key_interpolation_readback_failed");
         return newIndex;
     }
 
@@ -382,7 +393,7 @@ return (function () {
         }
 
         var nearest = prop.nearestKeyIndex(time);
-        var epsilon = 0.0000001;
+        var epsilon = step * 0.001;
 
         if (Math.abs(prop.keyTime(nearest) - time) <= epsilon) {
             return nearest;

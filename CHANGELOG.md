@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.2.0 · 2026-12-12
+
+- Added guarded shot edits with checkpoints, full work-area verification, adaptive previews and sampled before/after comparisons.
+- Verify project, revision, backup integrity and dirty state during recovery. Stop checkpoint-dependent scripts if edits are unprotected.
+- Added MoBar selection guards, key collision preflight, key write receipts and off-grid motion review.
+- The MCP client can use the 5.1.x native bridge. No AEX rebuild is required.
+
 ## 5.1.1 · 2026-12-08
 
 - 发布包使用通用构建路径，重编 Windows 原生插件和两个 Rust 扩展。安装与构建示例使用相对路径或环境变量。

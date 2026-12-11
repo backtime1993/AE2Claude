@@ -123,7 +123,7 @@ class Marker(Record):
     frames: Annotated[dict[int,str], Field(min_length=1,max_length=1024)]
 
 class Key(Record):
-    frame: int
+    frame: Annotated[int, Field(strict=True)]
     value: Value
     interpolation: Literal["linear","bezier","hold"] = "linear"
     in_ease: list[tuple[Number,Number]] | None = None
@@ -154,6 +154,10 @@ class Curve(Prop):
     def valid_keys(self):
         if len({k.frame for k in self.keys})!=len(self.keys) or self.keys!=sorted(self.keys,key=lambda k:k.frame):
             raise ValueError("curve frames must increase")
+        if len(set(self.delete_frames)) != len(self.delete_frames) or set(self.delete_frames) & {k.frame for k in self.keys}:
+            raise ValueError("duplicate or overlapping curve destinations")
+        if any(k.roving for k in self.keys):
+            raise ValueError("roving keys cannot guarantee integer frames")
         if self.bezier:
             x1,y1,x2,y2=self.bezier
             if not 0.001<=x1<=1 or not 0<=x2<=.999 or len(self.keys)<2 or any(type(k.value) is not float or k.in_ease or k.interpolation=="hold" for k in self.keys):
@@ -190,7 +194,36 @@ function identity(){
 }
 """
 _PLAN = """
-var refs={}, imports={}, completed=0, applied=false, ids={};
+var refs={}, imports={}, completed=0, applied=false, ids={}, verifiedKeys=0, verifiedDeletes=0;
+function onFrame(p,frame) {
+    if(!p.numKeys)return 0;
+    var n=p.nearestKeyIndex(frame*c.frameDuration);
+    return Math.abs(p.keyTime(n)/c.frameDuration-frame)<=0.001?n:0;
+}
+function equalValue(a,b) {
+    if(b instanceof Array){
+        if(!(a instanceof Array)||a.length!==b.length)return false;
+        for(var z=0;z<b.length;z++)if(!equalValue(a[z],b[z]))return false;
+        return true;
+    }
+    return typeof a==="number" && Math.abs(a-b)<=0.00001*Math.max(1,Math.abs(b));
+}
+function verifyCurves() {
+    for(var j=0;j<q.ops.length;j++){
+        var o=q.ops[j]; if(o.op!=="curve")continue;
+        var p=property(resolveLayer(o.layer),o.path);
+        if(o.axis!=null)p=p.getSeparationFollower(o.axis);
+        for(var i=0;i<o.keys.length;i++){
+            var k=o.keys[i], n=onFrame(p,k.frame);
+            if(!n || !equalValue(p.keyValue(n),k.value))throw Error("key_readback_failed:"+j+":"+k.frame);
+            verifiedKeys++;
+        }
+        for(var i=0;i<o.delete_frames.length;i++){
+            if(onFrame(p,o.delete_frames[i]))throw Error("key_delete_failed:"+j+":"+o.delete_frames[i]);
+            verifiedDeletes++;
+        }
+    }
+}
 function validate(o){
     if((o.op==="import"||o.op==="preset")&&!new File(o.file).exists)throw Error("file missing: "+o.file);
     if(o.op==="import"){
@@ -310,16 +343,27 @@ function apply(o){
     }
 }
 var before=identity(), expected=q.expected;
-if(expected && (expected.revision!==before.revision||expected.project!==before.project||expected.compId!==before.compId||expected.activeId!==before.activeId))
+if(expected && (expected.revision!==before.revision||expected.project!==before.project||expected.compId!==before.compId||expected.activeId!==before.activeId||
+    (expected.time!=null && Math.abs(c.time-expected.time)>0.000001)))
     return JSON.stringify({ok:false,error:"revision_conflict",outcome:"not_started",current:before});
 for(var i=0;i<q.ops.length;i++)validate(q.ops[i]);
 if(q.dry)return JSON.stringify({ok:true,dryRun:true,scope:"static and existing targets",state:before});
 app.beginUndoGroup(q.name);
 var error=null;
-try{for(var i=0;i<q.ops.length;i++){apply(q.ops[i]);completed++;}}
+try{
+    for(var i=0;i<q.ops.length;i++){apply(q.ops[i]);completed++;}
+    verifyCurves();
+    if(q.fullArea){
+        if(c.workAreaStart!==0){c.workAreaStart=0;applied=true;}
+        if(Math.abs(c.workAreaDuration-c.duration)>0.000001){c.workAreaDuration=c.duration;applied=true;}
+        if(Math.abs(c.workAreaStart)>0.000001 || Math.abs(c.workAreaDuration-c.duration)>0.000001)
+            throw Error("work_area_readback_failed");
+    }
+}
 catch(e){error=String(e);}
 finally{app.endUndoGroup();}
 return JSON.stringify({ok:error===null,error:error,completed:completed,layerIds:ids,singleUndoGroup:true,
+    verifiedKeys:verifiedKeys,verifiedDeletes:verifiedDeletes,workArea:[c.workAreaStart,c.workAreaDuration],
     outcome:error?(applied?"partial":"not_started"):"applied",state:identity()});
 """
 
@@ -329,17 +373,36 @@ def _host(ae,comp_id,data,script):
     raw=ae.run_jsx("(function(q){var pr=app.project,c=q.comp?pr.itemByID(q.comp):pr.activeItem;if(!(c instanceof CompItem))throw Error('composition not found');"+_COMMON+script+"})("+payload+")",timeout=120000)
     return json.loads(raw)
 
-def apply(ae, comp_id, operations, dry_run=True, expected=None, name="AE2Claude"):
+def plan_risk(operations):
+    if any(op.get("op") in ("preset", "expression") or op.get("action") == "delete"
+           or op.get("delete_frames") for op in operations):
+        return "destructive"
+    return "write"
+
+
+def validate_operations(operations):
     ops=TypeAdapter(Actions).validate_python(operations)
     known=set()
+    destinations=set()
     for op in ops:
+        if isinstance(op,Curve):
+            for frame in [k.frame for k in op.keys]+op.delete_frames:
+                key=(op.layer,tuple(op.path),op.axis,frame)
+                if key in destinations:
+                    raise ValueError("duplicate curve destination across operations")
+                destinations.add(key)
         if isinstance(op,(Create,ImportLayer)):
             if op.ref in known:raise ValueError("duplicate temporary layer reference")
             known.add(op.ref)
         for attr in ("layer","parent","matte"):
             v=getattr(op,attr,None)
             if isinstance(v,str) and v not in known:raise ValueError("reference must follow its creation")
-    return _host(ae,comp_id,dict(ops=[o.model_dump() for o in ops],dry=dry_run,expected=expected,name=name),_PLAN)
+    return [o.model_dump() for o in ops]
+
+
+def apply(ae, comp_id, operations, dry_run=True, expected=None, name="AE2Claude", *, full_area=False):
+    ops = validate_operations(operations)
+    return _host(ae, comp_id, dict(ops=ops, dry=dry_run, expected=expected, name=name, fullArea=full_area), _PLAN)
 
 _SNAPSHOT = """
 var s=identity();s.time=c.time;s.workArea=[c.workAreaStart,c.workAreaDuration];s.activeTool=String(app.toolType);

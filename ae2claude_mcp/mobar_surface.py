@@ -53,6 +53,7 @@ def add_cli(sub):
             action="store_true",
             help="use the bridge's normal write authorization",
         )
+        p.add_argument("--expected-guard", help="guard from context or dry-run; required for properties and keys")
         p.add_argument("--expected-comp-id", type=int)
         p.add_argument(
             "--expected-layer-ids",
@@ -109,6 +110,7 @@ def make_tool(entry):
         )
     ]
     for name, annotation, default in (
+        ("expected_guard", str | None, None),
         ("expected_comp_id", int | None, None),
         ("expected_layer_ids", list[int] | None, None),
         ("dry_run", bool, False),
@@ -132,5 +134,6 @@ def make_tool(entry):
     run.__name__ = mobar.tool_name(entry)
     run.__doc__ = (
         entry["name"] + "。" + entry["description"] + " " + mobar.SCOPES[entry["scope"]]
+        + " 预检取得 guard 后以 expected_guard 原样传回，属性与关键帧命令必填。"
     )
     return run

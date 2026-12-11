@@ -33,7 +33,7 @@ import urllib.parse
 import http.client
 from typing import Optional, List, Dict, Any, Tuple, Union
 
-__version__ = "5.1.1"
+__version__ = "5.2.0"
 
 @lru_cache(maxsize=1)
 def _puppet_extension_path():
@@ -576,7 +576,7 @@ def _layer_names(names, label):
 
 class AEBridge:
     """
-    AE2Claude Bridge v5.1.1 - Agent-native API for After Effects.
+    AE2Claude Bridge v5.2.0 - Agent-native API for After Effects.
 
     Design principles:
     - One method = one AE logical action (no fat methods)
@@ -984,7 +984,7 @@ return lines.join("\n");
     def project_info(self) -> dict:
         """获取项目信息"""
         r = self.run_jsx(
-            'JSON.stringify({numItems:app.project.numItems,'
+            'JSON.stringify({numItems:app.project.numItems,revision:app.project.revision,dirty:app.project.dirty,'
             'file:app.project.file?app.project.file.fsName:"unsaved"})'
         )
         try:
@@ -1217,14 +1217,25 @@ return lines.join("\n");
             f'var tl=c.layer("{_esc(name)}");'
             f'var p=tl.{path};'
         )
-        for t, val in keyframes:
-            if prop == "scale" and isinstance(val, (list, tuple)) and len(val) == 2:
-                val = list(val) + [100]
-            if isinstance(val, (list, tuple)):
-                jsx += f'p.setValueAtTime({t},{json.dumps(val)});'
-            else:
-                jsx += f'p.setValueAtTime({t},{val});'
-        jsx += '"ok"'
+        values = [(t, list(v)+[100] if prop == "scale" and isinstance(v, (list,tuple))
+                   and len(v)==2 else v) for t,v in keyframes]
+        jsx += "var keys=" + json.dumps(values,allow_nan=False) + ";" + """
+        var step=c.frameDuration, planned={};
+        for(var i=0;i<keys.length;i++){
+            var f=Math.round(keys[i][0]/step);
+            if(planned[f])throw Error("duplicate_frame_destination");
+            if(p.numKeys && Math.abs(keys[i][0]/step-f)>0.001 &&
+                Math.abs(p.keyTime(p.nearestKeyIndex(f*step))/step-f)<=0.001)
+                throw Error("snap_destination_occupied");
+            planned[f]=true;keys[i][0]=f*step;
+        }
+        for(var i=0;i<keys.length;i++)p.setValueAtTime(keys[i][0],keys[i][1]);
+        for(var i=0;i<keys.length;i++){
+            var t=keys[i][0];
+            if(!p.numKeys || Math.abs(p.keyTime(p.nearestKeyIndex(t))-t)>step*0.001)
+                throw Error("key_readback_failed");
+        }
+        "ok" """
         return self.run_jsx(jsx)
 
     def set_value(self, name: str, prop: str, value: Any,
@@ -1244,12 +1255,7 @@ return lines.join("\n");
             value = list(value) + [100]
         val_str = json.dumps(value) if isinstance(value, (list, tuple)) else str(value)
         if at_time is not None:
-            jsx = (
-                f'var c=app.project.activeItem;'
-                f'var tl=c.layer("{_esc(name)}");'
-                f'tl.{path}.setValueAtTime({at_time},{val_str});'
-                f'"ok"'
-            )
+            return self.set_keyframes(name, prop, [(at_time, value)])
         else:
             jsx = (
                 f'var c=app.project.activeItem;'
@@ -4839,10 +4845,21 @@ return lines.join("\n");
 
     def set_native_keyframes(self, layer_id: int, path: List[Union[str, int]], keyframes: List[dict],
                              comp_id: int = 0, dry_run: bool = True,
-                             undo_name: str = "AE2Claude Native Keyframes") -> dict:
-        """Add/update 1..4096 sorted time/value keys with SDK bulk insertion and one undo group; default is dry-run."""
-        return self._native_request("set_keyframes", {"comp_id": comp_id, "layer_id": layer_id, "path": path,
-                                    "keyframes": keyframes, "dry_run": dry_run, "undo_name": undo_name})
+                             undo_name: str = "AE2Claude Native Keyframes", frame_policy: str = "auto") -> dict:
+        """Snap to comp frames, reject collisions and verify writes. Strict rejects off-grid input."""
+        request = dict(comp_id=comp_id, layer_id=layer_id, path=path, keyframes=keyframes,
+                       dry_run=dry_run, undo_name=undo_name)
+        features = getattr(self, "health", {}).get("features", {}).get("nativeOperations", [])
+        if frame_policy == "auto":
+            if not {"snapshot", "get_keyframes"}.issubset(features):
+                # Legacy transports do not provide readback. The MCP tool always requires it.
+                raw = self._native_request("set_keyframes", request)
+                if raw.get("ok"):
+                    raw["verification"] = "legacy_unavailable"
+                return raw
+            frame_policy = "snap"
+        from ae2claude_mcp.frame_grid import write_native
+        return write_native(self, request, frame_policy)
 
     def get_native_layer_transforms(self, layer_ids: List[int], times: List[float], comp_id: int = 0) -> dict:
         """Read up to 1024 layer-to-world matrices, including parent transforms, without moving the playhead."""
