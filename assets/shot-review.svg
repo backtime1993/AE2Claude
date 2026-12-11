@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="title desc">
+  <title id="title">标题淡入示意图</title>
+  <desc id="desc">ORBIT 的不透明度从第 0 帧的 20% 线性增加到第 24 帧的 100%。第 12 帧是取样点，不新增关键帧。</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#111132"/>
+      <stop offset=".57" stop-color="#282058"/>
+      <stop offset="1" stop-color="#9463e5"/>
+    </linearGradient>
+    <radialGradient id="glow" cy="1" r=".72">
+      <stop stop-color="#ffdecf"/>
+      <stop offset=".48" stop-color="#ce94ff" stop-opacity=".62"/>
+      <stop offset="1" stop-color="#8662ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="planet" x2=".8" y2=".6">
+      <stop stop-color="#b4fffb"/>
+      <stop offset=".36" stop-color="#7a9beb"/>
+      <stop offset="1" stop-color="#51428d" stop-opacity=".15"/>
+    </linearGradient>
+    <linearGradient id="land" x2="1" y2="0">
+      <stop stop-color="#44328a"/>
+      <stop offset=".54" stop-color="#8561cb"/>
+      <stop offset="1" stop-color="#362c6e"/>
+    </linearGradient>
+    <clipPath id="screen"><rect width="368" height="207" rx="10"/></clipPath>
+    <path id="star" d="M0-5 1-1 5 0 1 1 0 5-1 1-5 0-1-1Z" fill="#ebebff"/>
+    <g id="scene" clip-path="url(#screen)">
+      <path fill="url(#sky)" d="M0 0H368V207H0Z"/>
+      <path fill="url(#glow)" d="M0 0H368V207H0Z"/>
+      <path stroke="#cbc8ff" stroke-linecap="round" stroke-width="1.8"
+            d="M33 56h0m32-32h0M12 97h0M78 65h0M110 36h0M152 50h0M198 19h0M222 66h0M242 26h0M318 104h0M348 19h0M355 72h0M324 126h0M221 145h0M93 130h0M116 149h0M51 112h0"/>
+      <use xlink:href="#star" x="59" y="81"/>
+      <use xlink:href="#star" x="180" y="35"/>
+      <use xlink:href="#star" x="292" y="129"/>
+      <g fill="none" stroke="#c1b3ff">
+        <ellipse cx="184" cy="103" rx="215" ry="47" transform="rotate(-24 184 103)" opacity=".35"/>
+        <ellipse cx="184" cy="103" rx="251" ry="67" transform="rotate(-24 184 103)" opacity=".14"/>
+      </g>
+      <circle cx="292" cy="48" r="25" fill="url(#planet)"/>
+      <path d="M255 68Q292 55 328 29" fill="none" stroke="#bafffa" opacity=".85"/>
+      <path fill="url(#land)" d="M0 143 47 170 73 161 110 177 139 173 185 187 238 169 247 172 317 137 368 154V207H0Z"/>
+      <path fill="#342566" d="M0 123 57 155 78 159 106 175 168 193 206 191 229 186 268 171 289 174 327 146 368 125V207H0Z"/>
+      <path fill="#151334" d="M0 151 46 158 81 177 129 193 161 196 210 196 264 188 313 164 337 163 368 145V207H0Z"/>
+      <rect x=".5" y=".5" width="367" height="206" rx="10" fill="none" stroke="#ccc6ff" opacity=".21"/>
+    </g>
+    <g id="orbit" fill="none" stroke="#fffaff" stroke-width="8">
+      <circle cx="97" cy="100" r="18"/>
+      <path d="M132 122V82H148A11 11 0 0 1 148 104H132M147 104 161 122"/>
+      <path d="M180 82H197A9 9 0 0 1 197 100H180ZM180 100H199A9 9 0 0 1 199 118H180Z"/>
+      <path d="M229 78V122M246 82H284M265 82V122"/>
+    </g>
+    <path id="key" fill="#7bf0dc" d="M0-10 10 0 0 10-10 0Z"/>
+    <path id="ticks" stroke="#666783" d="M32 0v5M64 0v5M96 0v5M128 0v10M160 0v5M192 0v5M224 0v5M256 0v10M288 0v5M320 0v5M352 0v5"/>
+  </defs>
+  <rect width="1200" height="320" rx="18" fill="#0e0e20"/>
+  <g transform="translate(32 24)">
+    <use xlink:href="#scene"/>
+    <use xlink:href="#orbit" opacity=".2"/>
+  </g>
+  <g transform="translate(416 24)">
+    <use xlink:href="#scene"/>
+    <use xlink:href="#orbit" opacity=".6"/>
+  </g>
+  <g transform="translate(800 24)">
+    <use xlink:href="#scene"/>
+    <use xlink:href="#orbit"/>
+  </g>
+  <g transform="translate(0 257)">
+    <path stroke="#464762" stroke-width="2" d="M32 0H1168"/>
+    <path stroke="#7bf0dc" stroke-width="2" d="M216 0H984"/>
+    <use xlink:href="#ticks" x="216"/>
+    <use xlink:href="#ticks" x="600"/>
+    <use xlink:href="#key" x="216"/>
+    <circle cx="600" r="6" fill="#0e0e20" stroke="#7bf0dc" stroke-width="3"/>
+    <use xlink:href="#key" x="984"/>
+  </g>
+  <g font-family="Consolas, monospace" font-size="22" text-anchor="middle" fill="#dcdaf8">
+    <text x="216" y="296">F00  ·  <tspan fill="#7bf0dc">20%</tspan></text>
+    <text x="600" y="296">F12  ·  <tspan fill="#7bf0dc">60%</tspan></text>
+    <text x="984" y="296">F24  ·  <tspan fill="#7bf0dc">100%</tspan></text>
+  </g>
+</svg>
