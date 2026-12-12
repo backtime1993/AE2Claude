@@ -5,6 +5,7 @@ import hashlib
 import json
 import sys
 import socket
+import secrets
 import threading
 import time
 from functools import wraps
@@ -17,11 +18,13 @@ import ae_window_placement
 from ae_bridge import installed_bridge_port
 
 _AE_PORT = installed_bridge_port(__file__)
-BRIDGE_VERSION = "5.2.0"
+BRIDGE_VERSION = "5.5.0"
 _JSX_ERROR_KEY = "__ae2claude_error__"
 _EXECUTION_LOCK = threading.Lock()
 _EXECUTION_STATE = {"startedAt": None, "completed": 0, "busyRejected": 0}
 _MAX_REQUEST_BYTES = 2 * 1024 * 1024
+_VIDEO_STAMPS = {}  # issued by this instance, accessed under _EXECUTION_LOCK
+_HOST_SESSION = secrets.token_hex(16)
 
 
 def _serialized(operation):
@@ -93,6 +96,7 @@ def _health_payload():
     return {
         "status": "ok",
         "bridge_version": BRIDGE_VERSION,
+        "sessionId": _HOST_SESSION,
         "engine": "PyShiftAE",
         "module": "PyShiftCore" if psc is not None else None,
         "module_available": psc is not None,
@@ -112,14 +116,14 @@ def _health_payload():
                      "healthWhileBusy": True, "maxRequestBytes": _MAX_REQUEST_BYTES,
                      "nativeAutomation": getattr(psc, "native_snapshot", None) is not None,
                      "nativeOperations": [op for op, fn in OPERATIONS.items() if callable(getattr(psc, fn, None))],
-                     "browserRequestsRejected": True},
+                     "frameDigest": "sha256-size-rgba/1", "browserRequestsRejected": True},
     }
 
 
 @_serialized
 def _execute_native(request, timeout_ms=120000):
     """Allowlisted JSON requests share the same busy gate as Python and JSX."""
-    from ae_native_protocol import OPERATIONS, normalize_request
+    from ae_native_protocol import OPERATIONS, frame_digest, normalize_request
     try:
         if not isinstance(request, dict) or set(request) != {"operation", "arguments"}:
             raise ValueError("native request requires operation and arguments")
@@ -137,12 +141,38 @@ def _execute_native(request, timeout_ms=120000):
             psc.native_set_dispatch_deadline(timeout_ms)
         if operation in {"property_batch","inspect_streams"}:
             arguments["layer"] = dict(arguments["layer"], comp_id=arguments.pop("comp_id"))
+        if operation == "render_changes":
+            since = arguments.pop("since")
+            previous = _VIDEO_STAMPS.get(since)
+            usable = previous is not None and previous[0] == arguments["comp_id"]
+            arguments["stamp"] = previous[1] if usable else []
+        elif operation == "render_frames":
+            known = arguments.pop("known_hashes", None)
         result = function(**arguments)
-        if operation == "render_frames":
+        if operation == "render_changes":
+            token = secrets.token_hex(16)
+            _VIDEO_STAMPS[token] = (arguments["comp_id"], result.pop("stamp"))
+            if len(_VIDEO_STAMPS) > 512:
+                _VIDEO_STAMPS.pop(next(iter(_VIDEO_STAMPS)))
+            result.update(token=token, baselineValid=usable, videoOnly=True)
+        elif operation in ("pixel_probe", "audio_pcm"):
             import base64
             import zlib
-            for frame in result["frames"]:
-                frame["rgbaZlib"] = base64.b64encode(zlib.compress(frame.pop("rgba"), 1)).decode("ascii")
+            field = "rgba" if operation == "pixel_probe" else "pcm"
+            result[field+"Zlib"] = base64.b64encode(zlib.compress(result.pop(field), 1)).decode("ascii")
+        elif operation == "render_frames":
+            import base64
+            import zlib
+            if known is not None and len(known) != len(result["frames"]):
+                raise ValueError("incomplete native frames")
+            for i, frame in enumerate(result["frames"]):
+                raw = frame.pop("rgba")
+                if known is not None and frame_digest(frame["width"], frame["height"], raw) == known[i]:
+                    # AE may invalidate more frames than an edit actually changed. In this case
+                    # omit both compression and pixel transfer, preserving frame order and timing.
+                    frame["unchangedSha256"] = known[i]
+                else:
+                    frame["rgbaZlib"] = base64.b64encode(zlib.compress(raw, 1)).decode("ascii")
         return {"ok": True, "result": result}
     except Exception as exc:
         # A timeout or commit failure is not proof that a write did not happen.

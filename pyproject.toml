@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ae2claude"
-version = "5.2.0"
+version = "5.5.0"
 description = "Native After Effects bridge with a safe MCP interface for AI agents"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -14,6 +14,8 @@ dependencies = [
     "mcp>=1.27,<2",
     "pillow>=11,<13",
     "numpy>=2,<3",
+    "opencv-python-headless>=4.10,<5",
+    "opencolorio>=2.4,<3",
     "scipy>=1.14,<2",
     "scikit-image>=0.25,<1",
     "PyYAML>=6,<7",
@@ -40,6 +42,8 @@ ae2claude_mcp = ["builtin_skills/*/SKILL.md", "panel2/*.jsx", "panel2/manifest.j
 [tool.setuptools.data-files]
 "share/ae2claude/scripts" = ["scripts/*.jsx", "scripts/registry.json"]
 "share/ae2claude/pin-clicker/python" = ["extensions/pin-clicker/python/pin_placer.py"]
+"share/ae2claude/uxp-review" = ["extensions/uxp-review/*.js", "extensions/uxp-review/*.html", "extensions/uxp-review/*.css", "extensions/uxp-review/manifest.json"]
+"share/ae2claude/review-scriptui" = ["extensions/review-scriptui/*.jsx"]
 
 [[tool.setuptools-rust.ext-modules]]
 target = "ae2claude_mcp._preview_png"

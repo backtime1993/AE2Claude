@@ -1,6 +1,6 @@
 {
   "name": "ae-workbench",
-  "version": "5.2.0",
+  "version": "5.5.0",
   "description": "通过 AE2Claude 的原生 AEGP、MCP、CLI 与安全 JSX 控制 After Effects。",
   "author": {
     "name": "AE2Claude Project",
@@ -20,11 +20,15 @@
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "After Effects (Beta)",
-    "shortDescription": "原生 AEGP 批量读写、性能诊断与异步渲染。",
-    "longDescription": "以一个按需连接的 MCP 提供稳定 ID、原生批量属性采样、关键帧曲线、图层控制、素材代理清单、预览、检查点与异步渲染。",
+    "shortDescription": "沿画面坐标反查图层、源帧和效果，检查修改前后的变化。",
+    "longDescription": "连接 AE 原生插件，对比单个效果的输入和输出，检查运动、节拍和色彩。按工程依赖定位影响范围，记录支持的属性修改并在冲突检查后局部恢复。",
     "developerName": "AE2Claude Project",
     "category": "Creativity",
     "capabilities": [
+      "逐效果取样、白边反查与高动态范围色彩分析",
+      "依赖关系、时间映射和摄像机投影",
+      "连续运动、节拍分析和增量复查",
+      "属性记录、受保护的局部恢复和面板复核",
       "原生 AEGP 属性采样与关键帧缓动",
       "图层标志、混合模式与父级变换矩阵",
       "素材代理清单与缺失状态",
@@ -35,7 +39,7 @@
     "defaultPrompt": [
       "读取当前 After Effects Beta 工程和活动合成，概括图层结构但不要修改。",
       "先创建 AEP 检查点，再按我的要求修改合成并预览结果。",
-      "诊断 AE 与原生插件的连接及可用能力。"
+      "先检查活动合成里可疑白边附近的像素，列出可能的来源并对照效果前后画面。"
     ],
     "brandColor": "#3E64FF",
     "composerIcon": "./assets/after-effects-beta.png",

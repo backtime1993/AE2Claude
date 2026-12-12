@@ -126,6 +126,20 @@ function Get-DeploymentMap {
             }
         }
     }
+    # Keep older source trees verifiable. 5.5 checks the exact panel in the
+    # Window menu together with the native and Python files in a single transaction.
+    $review = Join-Path $ProjectRoot 'extensions\review-scriptui\AE2Claude Review.jsx'
+    if ((Test-Path -LiteralPath $review -PathType Leaf) -or
+        (Test-Path -LiteralPath (Join-Path $ProjectRoot 'ae2claude_mcp\inspection\api.py') -PathType Leaf)) {
+        if (-not (Test-Path -LiteralPath $review -PathType Leaf)) {
+            throw 'The 5.5 ScriptUI panel is missing from the project.'
+        }
+        $map += [pscustomobject]@{
+            source = $review
+            destination = Get-ReviewPanelPath -PluginDirectory $PluginDirectory
+            label = 'Scripts/ScriptUI Panels/AE2Claude Review.jsx'
+        }
+    }
     return $map
 }
 
@@ -173,7 +187,7 @@ foreach ($targetInfo in $targets) {
             $backupPath = Join-Path $ProjectRoot "state\backups\$stamp\$safeTarget"
             $changedLabels = @($differences | ForEach-Object { $_.label })
             $changedEntries = @($map | Where-Object { $changedLabels -contains $_.label })
-            Invoke-DeploymentTransaction -Entries $changedEntries -PluginDirectory $pluginDirectory -BackupPath $backupPath
+            Invoke-DeploymentTransaction -Entries $changedEntries -PluginDirectory $pluginDirectory -BackupPath $backupPath -IncludeReviewPanel
             $remaining = @()
             foreach ($entry in $map) {
                 $difference = Get-FileDifference -Source $entry.source -Destination $entry.destination -Label $entry.label

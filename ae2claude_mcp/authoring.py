@@ -348,6 +348,7 @@ if(expected && (expected.revision!==before.revision||expected.project!==before.p
     return JSON.stringify({ok:false,error:"revision_conflict",outcome:"not_started",current:before});
 for(var i=0;i<q.ops.length;i++)validate(q.ops[i]);
 if(q.dry)return JSON.stringify({ok:true,dryRun:true,scope:"static and existing targets",state:before});
+var previousRows=historyRead(q.historyTargets);
 app.beginUndoGroup(q.name);
 var error=null;
 try{
@@ -363,6 +364,7 @@ try{
 catch(e){error=String(e);}
 finally{app.endUndoGroup();}
 return JSON.stringify({ok:error===null,error:error,completed:completed,layerIds:ids,singleUndoGroup:true,
+    beforeRows:previousRows,afterRows:historyRead(q.historyTargets),compName:c.name,step:c.frameDuration,
     verifiedKeys:verifiedKeys,verifiedDeletes:verifiedDeletes,workArea:[c.workAreaStart,c.workAreaDuration],
     outcome:error?(applied?"partial":"not_started"):"applied",state:identity()});
 """
@@ -401,8 +403,18 @@ def validate_operations(operations):
 
 
 def apply(ae, comp_id, operations, dry_run=True, expected=None, name="AE2Claude", *, full_area=False):
+    from . import history
     ops = validate_operations(operations)
-    return _host(ae, comp_id, dict(ops=ops, dry=dry_run, expected=expected, name=name, fullArea=full_area), _PLAN)
+    targets, skipped = history.targets(ops) if not dry_run else ([], [])
+    result = _host(ae, comp_id, dict(ops=ops, dry=dry_run, expected=expected, name=name,
+                                    fullArea=full_area, historyTargets=targets), history.CAPTURE + _PLAN)
+    if dry_run:
+        return result
+    result = history.record(result, name, ops, skipped)
+    if not full_area and result.get("ok"):
+        from .review import attach
+        attach("apply_plan", result)
+    return result
 
 _SNAPSHOT = """
 var s=identity();s.time=c.time;s.workArea=[c.workAreaStart,c.workAreaDuration];s.activeTool=String(app.toolType);

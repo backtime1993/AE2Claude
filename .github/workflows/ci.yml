@@ -134,3 +134,4 @@ jobs:
       - run: npm run check
       - run: node ../../tests/pinclicker_review_test.js ../..
       - run: node ../../tests/pinclicker_legacy_runtime_test.cjs
+      - run: node ../../tests/uxp_review55.cjs

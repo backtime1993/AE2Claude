@@ -33,7 +33,7 @@ import urllib.parse
 import http.client
 from typing import Optional, List, Dict, Any, Tuple, Union
 
-__version__ = "5.2.0"
+__version__ = "5.5.0"
 
 @lru_cache(maxsize=1)
 def _puppet_extension_path():
@@ -576,7 +576,7 @@ def _layer_names(names, label):
 
 class AEBridge:
     """
-    AE2Claude Bridge v5.2.0 - Agent-native API for After Effects.
+    AE2Claude Bridge v5.5.0 - Agent-native API for After Effects.
 
     Design principles:
     - One method = one AE logical action (no fat methods)
@@ -4761,6 +4761,13 @@ return lines.join("\n");
         if not isinstance(result, dict) or not isinstance(result.get("ok"), bool):
             raise RuntimeError("invalid_native_response; outcome=unknown; retrySafe=false")
         return result
+
+    def get_inspection(self, action: str, options: Optional[dict] = None) -> dict:
+        """Inspect without changing AE. See the analysis catalog for actions and schemas."""
+        from ae2claude_mcp.inspection.api import READS, run
+        if action not in READS:
+            raise ValueError("only read-only inspection actions are allowed here")
+        return run(action, options, ae=self)
 
     def get_native_snapshot(self, comp_id: int = 0, max_items: int = 500, max_layers: int = 500) -> dict:
         """Read project items and a comp's layer graph in one SDK dispatch, without changing focus."""

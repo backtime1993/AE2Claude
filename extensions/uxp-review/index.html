@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="style.css">
+<title>AE2Claude 镜头复核</title>
+</head>
+<body>
+  <div id="intro">
+    <div class="logo">AE2Claude <span>5.5</span></div>
+    <div class="hint">打开一份报告查看画面，或选择目录浏览历次检查。</div>
+  </div>
+  <div class="actions">
+    <button id="open" uxp-variant="primary">打开报告</button>
+    <button id="folder" uxp-variant="secondary" title="选择复核报告目录">目录</button>
+    <button id="refresh" uxp-variant="secondary" title="读取最新报告">刷新</button>
+  </div>
+  <div id="results" class="hide">
+    <div class="row title"><h2 id="title"></h2><span class="tag">待确认</span></div>
+    <div id="tabs" class="actions"></div>
+    <img id="preview" class="hide" alt="画面对照">
+    <div id="caption" class="hide"></div>
+    <div id="navigation" class="hide">
+      <button id="older" uxp-variant="secondary">上一份</button>
+      <span id="count"></span>
+      <button id="newer" uxp-variant="secondary">下一份</button>
+    </div>
+    <div id="stamp"></div>
+  </div>
+  <div id="context">正在读取当前合成…</div>
+  <div id="status">只读本机所选文件，报告不会修改工程。</div>
+  <div id="detail" class="hide">
+    <div id="rows"></div>
+    <div id="note"></div>
+  </div>
+  <script src="panel.js"></script>
+</body>
+</html>

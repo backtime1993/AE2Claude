@@ -123,6 +123,8 @@ def _edit(ae, comp_id, operations, dry, expected, frames, roi, save, name):
         report.update(ok=True, stage="complete", outcome="applied",
                       visibleChange=any(x["changedPixels"] for x in report["comparisons"]),
                       visualApproval="pending", metric="8-bit sampled preview pixels, threshold 8")
+        from .review import attach
+        attach("edit_shot", report)
     except Exception as exc:
         report["error"] = str(exc)
     return report

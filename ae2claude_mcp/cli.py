@@ -64,6 +64,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--timeout", type=int, default=None, help="bridge timeout in seconds")
     sub = parser.add_subparsers(dest="command", required=True)
+    analysis = sub.add_parser("analyze", help="5.5 analysis, history and controlled property recovery")
+    analysis.add_argument("action", nargs="?", help="omit for the offline action catalog")
+    analysis.add_argument("file", nargs="?", help="JSON options file, or - for stdin")
+    analysis.add_argument("--options", type=_json_value, help="inline JSON object")
+    analysis.add_argument("--schema", action="store_true", help="show input schema without starting AE")
+    analysis.add_argument("--no-panel", action="store_true", help="skip local UXP review packet")
+    analysis.add_argument("--apply", action="store_true", help="restore selected properties after preflight")
+    analysis.add_argument("--confirm", action="store_true")
 
     from .mobar_surface import add_cli
     add_cli(sub)
@@ -155,6 +163,24 @@ def dispatch(args: argparse.Namespace) -> Any:
     if args.timeout is not None:
         os.environ["AE2CLAUDE_TIMEOUT"] = str(args.timeout)
 
+    if args.command == "analyze":
+        from .inspection.api import catalog, run
+        if not args.action or args.schema:
+            return catalog(args.action)
+        if args.options is not None and args.file:
+            raise ValueError("choose an options file or --options")
+        values = _read_json_document(args.file) if args.file else args.options
+        if values is None:
+            values = {}
+        if not isinstance(values, dict):
+            raise ValueError("expected an options object")
+        if args.action == "restore_properties":
+            if "confirm" in values or "dry_run" in values:
+                raise ValueError("use --apply --confirm explicitly for property restoration")
+            values.update(dry_run=not args.apply, confirm=args.confirm)
+        elif args.apply or args.confirm:
+            raise ValueError("apply/confirm only apply to restore_properties")
+        return run(args.action, values, panel=not args.no_panel)
     if args.command in {"help", "mobar"}:
         from .mobar_surface import dispatch_cli
         return dispatch_cli(args)

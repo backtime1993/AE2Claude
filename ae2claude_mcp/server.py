@@ -12,6 +12,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, ImageContent, TextContent
 
 from . import __version__
+from .inspection import api as inspection
 from .catalog import prepare_script, resolve_script, search_scripts
 from .agent_runtime import EVENTS, JOBS, execute_batch
 from .capabilities import capabilities
@@ -38,13 +39,21 @@ from .runtime import (
 import os
 
 class BridgeMCP(FastMCP):
+    async def call_tool(self, name: str, arguments: dict[str, Any]):
+        # FastMCP pre-parses string arguments and normally drops unknown fields.
+        # Preserve the same strict input contract as the CLI before any host work.
+        if name.startswith("ae_") and name[3:] in inspection.ACTIONS:
+            model = inspection.ACTIONS[name[3:]][0]
+            model.model_validate(arguments)
+        return await super().call_tool(name, arguments)
+
     async def list_tools(self):
         all_tools = await super().list_tools()
         if os.environ.get("AE2CLAUDE_TOOL_PROFILE","compact") == "full":
             return all_tools
         names = {"ae_tools","ae_invoke","ae_overview","ae_native_status","ae_batch","ae_snapshot_diff",
                  "ae_preview_frames","ae_compare_frames","ae_production","ae_prepare_image","ae_capabilities",
-                 "ae_events","ae_apply_plan","ae_edit_shot","ae_skill_run","ae_checkpoint","ae_task"}
+                 "ae_events","ae_apply_plan","ae_edit_shot","ae_skill_run","ae_checkpoint","ae_task","ae_trace_pixel"}
         return [t for t in all_tools if t.name in names]
 
 mcp = BridgeMCP(
@@ -922,12 +931,17 @@ def ae_mobar_select(comp_id: int, layer_ids: list[int], properties: list[dict] |
 for panel_command in mobar.manifest()["commands"]:
     mcp.tool()(make_tool(panel_command))
 
+for analysis_action in inspection.ACTIONS:
+    mcp.tool(structured_output=False)(inspection.make_tool(analysis_action, _review_result))
+
 
 @mcp.tool()
 async def ae_tools(query: str = "") -> dict:
-    """Search bridge actions and MoBar User Panel 2 help by Chinese name or ID, e.g. 闪白、木偶、关键帧、工作区. Use the exact tool name for its schema, then ae_invoke to run it."""
+    """Search actions and MoBar help by Chinese name or ID, e.g. 效果、光流、依赖、音频、局部恢复. Exact name returns the full schema. Use ae_invoke to run."""
     values=await FastMCP.list_tools(mcp)
     panel_matches = {mobar.tool_name(e) for e in mobar.manifest()["commands"] if query and mobar.matches(e, query)}
+    panel_matches.update("ae_"+name for name,(_,_,help_text) in inspection.ACTIONS.items()
+                         if query and query.casefold() in help_text.casefold())
     if query in ("ae_apply_plan","ae_edit_shot"):
         from pydantic import TypeAdapter
         schema=TypeAdapter(Actions).json_schema()

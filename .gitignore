@@ -19,6 +19,9 @@ __pycache__/
 /extensions/pin-clicker/node_modules/
 /extensions/pin-clicker/logs/
 
+# Local manifest state created by Adobe UXP Developer Tools.
+/extensions/uxp-review/.uxprc
+
 # Visual Studio and local build outputs.
 /build/
 /src/PyShiftAE/Win/x64/

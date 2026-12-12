@@ -5,6 +5,7 @@
 #include "TaskUtils.h"
 #include <pybind11/stl.h>
 #include <array>
+#include <cstring>
 #include <variant>
 #include <map>
 #include <set>
@@ -312,6 +313,29 @@ struct FrameBatch {
     std::vector<FramePixels> frames;
 };
 
+// AE can satisfy a small ROI request from an earlier, larger partial cache.
+// The checkout world then has neither the requested size nor the comp size.
+// Never interpret that world's (0,0) as a screen coordinate. Ask for the
+// unambiguous full frame once, retaining only the requested pixels on the wire.
+void resolveCachedRegion(Sdk& sdk, AEGP_RenderOptionsH options, FrameReceipt& receipt,
+                         AEGP_WorldH& world, A_long& w, A_long& h,
+                         int cw, int ch, const std::vector<int>& roi) {
+    if (!options || roi.empty() || (w==cw && h==ch) ||
+        (w==roi[2]-roi[0] && h==roi[3]-roi[1])) return;
+    if (uint64_t(cw)*ch>64u*1024*1024)
+        throw std::runtime_error("cached_region_requires_oversized_full_frame");
+    auto render=sdk.suites.RenderSuite5();
+    auto old=receipt.handle;
+    receipt.handle=nullptr;
+    check(render->AEGP_CheckinFrame(old),"release_partial_world");
+    A_LRect full{};full.right=cw;full.bottom=ch;
+    check(sdk.suites.RenderOptionsSuite2()->AEGP_SetRegionOfInterest(options,&full),"expand_region");
+    check(render->AEGP_RenderAndCheckoutFrame(options,nullptr,nullptr,&receipt.handle),"read_full_world");
+    check(render->AEGP_GetReceiptWorld(receipt.handle,&world),"full_world");
+    check(sdk.suites.WorldSuite3()->AEGP_GetSize(world,&w,&h),"full_world_size");
+    if(w!=cw || h!=ch)throw std::runtime_error("unexpected_full_frame_dimensions");
+}
+
 FrameBatch renderFrames(int id, int layerID, const std::vector<double>& times, int factor, const std::vector<int>& roi, bool display) {
     Sdk sdk;
     auto comp = composition(sdk, id);
@@ -379,6 +403,7 @@ FrameBatch renderFrames(int id, int layerID, const std::vector<double>& times, i
         A_u_long stride=0;
         PF_Pixel8* ptr=nullptr;
         check(worlds->AEGP_GetSize(world,&w,&h),"world_size");
+        resolveCachedRegion(sdk,options.comp,receipt,world,w,h,width,height,roi);
         struct ViewWorld{AEGP_WorldSuite3* s;AEGP_WorldH h=nullptr;~ViewWorld(){if(h)s->AEGP_Dispose(h);}} converted{worlds};
         if(transform){
             check(worlds->AEGP_New(sdk.plugin,AEGP_WorldType_8,w,h,&converted.h),"view_world");
@@ -425,6 +450,8 @@ FrameBatch renderFrames(int id, int layerID, const std::vector<double>& times, i
 py::dict base() {
     return py::dict("ok"_a=true, "backend"_a="aegp-native", "revision"_a=NativeAutomation::kRevision, "dispatches"_a=1);
 }
+
+#include "NativeInspection.h"
 
 struct ItemRow { int id=0, parent=0, type=0, flags=0, width=0, height=0; double duration=0; std::string name; };
 struct LayerRow { int id=0, index=0, source=0, parent=0, flags=0, effects=0; double in=0, duration=0, offset=0; std::string name; };
@@ -776,10 +803,13 @@ WriteResult writeKeys(int compID,int layerID,const Path& path,const std::vector<
 }
 
 struct MatrixRow { int layer; double time; std::array<std::array<double,4>,4> matrix; };
-struct Matrices { int comp=0; std::vector<MatrixRow> rows; };
+struct Matrices { int comp=0; double defaultZoom=0; std::vector<MatrixRow> rows; };
 Matrices transforms(int compID,const std::vector<int>& layerIDs,const std::vector<double>& samples) {
     Sdk sdk; Matrices result;
     auto comp=composition(sdk,compID); result.comp=compId(sdk,comp);
+    A_FpLong zoom=0;
+    if(!sdk.suites.CameraSuite2()->AEGP_GetDefaultCameraDistanceToImagePlane(comp,&zoom))
+        result.defaultZoom=zoom;
     for (int id : layerIDs) {
         auto layer=findLayer(sdk,comp,id);
         for (double t : samples) {
@@ -858,39 +888,40 @@ void bindNativeAutomation(py::module_& m) {
         });
         auto r=base();r["dryRun"]=dry;r["flags"]=flags;r["value"]=bool(flags&test);return r;
     },py::arg("comp_id"),py::arg("layer_id"),py::arg("path"),py::arg("flag"),py::arg("value"),py::arg("dry_run"));
+    m.def("native_pixel_probe",[](int id,int layer,int index,std::string stage,double t,int depth,
+                                  std::vector<int> roi,int downsample) {
+        auto data=dispatch([=]{return inspectPixels(id,layer,index,stage,t,depth,roi,downsample);});
+        auto r=base();
+        r["width"]=data.width;r["height"]=data.height;
+        r["worldWidth"]=data.fullWidth;r["worldHeight"]=data.fullHeight;
+        r["effectMatchName"]=data.matchName;r["depth"]=depth;
+        r["rgba"]=py::bytes(data.rgba);
+        r["encoding"]=depth==32?"rgba-f32le":depth==16?"rgba-u16le":"rgba-u8";
+        r["white"]=depth==32?1:depth==16?PF_MAX_CHAN16:PF_MAX_CHAN8;
+        return r;
+    },"comp_id"_a,"layer_id"_a,"effect_index"_a,"stage"_a,"time"_a,"depth"_a,"roi"_a,"downsample"_a);
+    m.def("native_render_changes",[](int id,std::vector<std::array<double,2>> ranges,
+                                      std::vector<unsigned char> stamp){
+        auto data=dispatch([=]{return readChanges(id,ranges,stamp);});
+        auto r=base();r["stamp"]=data.stamp;r["changed"]=data.changed;return r;
+    },"comp_id"_a,"ranges"_a,"stamp"_a);
+    m.def("native_audio_pcm",[](int id,double start,double duration){
+        const auto pcm=dispatch([=]{return renderPCM(id,start,duration);});
+        auto r=base();r["samples"]=pcm.size();r["sampleRate"]=22050;
+        r["pcm"]=py::bytes(reinterpret_cast<const char*>(pcm.data()),pcm.size()*sizeof(float));
+        return r;
+    },"comp_id"_a,"start"_a,"duration"_a);
     m.def("native_audio_envelope",[](int compID,double start,double duration,int windowMs){
-        if(start<0 || duration<=0 || duration>120 || windowMs<10 || windowMs>500)
-            throw std::invalid_argument("invalid_audio_range");
-        auto values=dispatch([=]{
-            Sdk sdk;auto c=composition(sdk,compID);AEGP_ItemH item=nullptr;
-            check(sdk.comps->AEGP_GetItemFromComp(c,&item),"comp_item");
-            A_Time end{};check(sdk.items->AEGP_GetItemDuration(item,&end),"duration");
-            if(start+duration>seconds(end)+.00001)throw std::invalid_argument("audio_range_outside_comp");
-            auto t=nativeTime(start),d=nativeTime(duration);
-            auto suite=sdk.suites.SoundDataSuite1();
-            struct Sound {AEGP_SoundDataSuite1* s;AEGP_SoundDataH h=nullptr;bool locked=false;
-                ~Sound(){if(locked)s->AEGP_UnlockSoundDataSamples(h);if(h)s->AEGP_DisposeSoundData(h);}} sound{suite};
-            AEGP_SoundDataFormat format{22050,AEGP_SoundEncoding_FLOAT,4,1};
-            check(sdk.suites.RenderSuite5()->AEGP_RenderNewItemSoundData(item,&t,&d,&format,nullptr,nullptr,&sound.h),"render_audio");
-            std::vector<double> rms;
-            if(!sound.h)return rms;
-            A_long n=0;void* ptr=nullptr;
-            check(suite->AEGP_GetNumSamples(sound.h,&n),"sample_count");
-            check(suite->AEGP_GetSoundDataFormat(sound.h,&format),"sample_format");
-            if(format.encoding!=AEGP_SoundEncoding_FLOAT||format.num_channelsL!=1||format.sample_rateF!=22050||n<0||n>2650000)
-                throw std::runtime_error("unexpected_pcm_format");
-            check(suite->AEGP_LockSoundDataSamples(sound.h,&ptr),"pcm_lock");sound.locked=true;
-            if(!ptr && n)throw std::runtime_error("missing_pcm");
-            auto pcm=static_cast<const float*>(ptr);
-            for(int i=0;i<n;){
-                int j=(std::min)(int(n),int(std::llround((rms.size()+1)*22.05*windowMs)));
-                double sum=0;for(int k=i;k<j;k++)sum+=double(pcm[k])*pcm[k];
-                rms.push_back(std::sqrt(sum/(j-i)));i=j;
-            }
-            return rms;
-        });
-        auto result=base();result["rms"]=values;result["start"]=start;result["windowMs"]=windowMs;return result;
-    },py::arg("comp_id"),py::arg("start"),py::arg("duration"),py::arg("window_ms"));
+        if(windowMs<10 || windowMs>500)throw std::invalid_argument("invalid_audio_window");
+        const auto pcm=dispatch([=]{return renderPCM(compID,start,duration);});
+        std::vector<double> rms;
+        for(int i=0;i<int(pcm.size());){
+            int j=(std::min)(int(pcm.size()),int(std::llround((rms.size()+1)*22.05*windowMs)));
+            double sum=0;for(int k=i;k<j;k++)sum+=double(pcm[k])*pcm[k];
+            rms.push_back(std::sqrt(sum/(j-i)));i=j;
+        }
+        auto result=base();result["rms"]=rms;result["start"]=start;result["windowMs"]=windowMs;return result;
+    },"comp_id"_a,"start"_a,"duration"_a,"window_ms"_a);
     m.def("native_text_outlines",[](int compID,int layerID,double time){
         auto data=dispatch([=]{
             Sdk sdk;auto c=composition(sdk,compID);auto l=findLayer(sdk,c,layerID);
@@ -1088,6 +1119,7 @@ void bindNativeAutomation(py::module_& m) {
         const auto data=dispatch([=] {return transforms(compID,layers,samples);});
         py::list rows; for(const auto& r:data.rows) rows.append(py::dict("layerId"_a=r.layer,"time"_a=r.time,"matrix"_a=r.matrix));
         auto result=base(); result["compId"]=data.comp; result["transforms"]=rows;
+        result["defaultCameraZoom"]=data.defaultZoom;
         result["convention"]="AE SDK A_Matrix4 mat[row][column], layer-to-world; includes parent transforms"; return result;
     },py::arg("comp_id"),py::arg("layer_ids"),py::arg("times"));
 }

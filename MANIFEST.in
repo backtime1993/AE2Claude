@@ -3,3 +3,7 @@ recursive-include native/preview-png/src *.rs
 
 include native/puppet-sections/Cargo.toml native/puppet-sections/Cargo.lock
 recursive-include native/puppet-sections/src *.rs
+recursive-include extensions/uxp-review *.js *.css *.html manifest.json
+recursive-include extensions/review-scriptui *.jsx
+include tests/uxp_review55.cjs
+include docs/AE2Claude-5.5.md

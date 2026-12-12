@@ -32,6 +32,7 @@ import numpy
 assert pin_cmd.PinPlacer.__name__ == "PinPlacer"
 assert "var JSON=" in ae_bridge._jsx_json_compat()
 from ae2claude_mcp import __version__
+from ae2claude_mcp.inspection.api import ACTIONS, run
 from ae2claude_mcp.catalog import SCRIPT_ROOT, load_script_registry
 from ae2claude_mcp.skills import discover_skills, prepare_skill
 from mcp import ClientSession, StdioServerParameters
@@ -41,6 +42,13 @@ expected = sys.argv[1]
 assert metadata.version("ae2claude") == __version__ == ae_bridge.__version__ == expected
 site = Path(sysconfig.get_path("purelib")).resolve()
 assert Path(ae_bridge.__file__).resolve().is_relative_to(site), ae_bridge.__file__
+assert len(ACTIONS) >= 12 and "ACEScg" in run("color_spaces")["spaces"]
+import cv2
+assert callable(cv2.calcOpticalFlowPyrLK)
+panel_root = Path(sysconfig.get_path("data")) / "share" / "ae2claude" / "uxp-review"
+for file in ("manifest.json", "index.html", "style.css", "model.js", "panel.js"):
+    assert (panel_root / file).is_file(), file
+assert (panel_root.parent / "review-scriptui" / "AE2Claude Review.jsx").is_file()
 entries = load_script_registry()
 assert entries, "Installed script registry is empty"
 for entry in entries:
@@ -64,11 +72,15 @@ async def discover():
             await session.initialize()
             tools = {t.name: t for t in (await session.list_tools()).tools}
             assert {"ae_apply_plan", "ae_snapshot_diff", "ae_preview_frames", "ae_tools", "ae_invoke"} <= tools.keys()
+            assert "ae_trace_pixel" in tools
             required = {"ae_native_snapshot", "ae_sample_property", "ae_native_keyframes",
                         "ae_set_native_keyframes", "ae_layer_transforms", "ae_preview_frames",
                         "ae_compare_frames", "ae_script_library", "ae_replay_script",
                         "ae_skills", "ae_skill", "ae_skill_execute", "ae_skill_run", "ae_capture_blocked_ui"}
             result = await session.call_tool("ae_tools", {})
+            required.update("ae_"+name for name in ACTIONS)
+            colors = await session.call_tool("ae_invoke", {"name":"ae_color_spaces","arguments":{}})
+            assert not colors.isError and "ACEScg" in colors.content[0].text
             catalog = {row["name"] for row in json.loads(result.content[0].text)["tools"]}
             from ae2claude_mcp import mobar
             panel = mobar.manifest()["commands"]
@@ -101,6 +113,8 @@ def main() -> None:
         required = {"ae_bridge.py", "ae_native_protocol.py", "ae_window_placement.py", "ae2claude_mcp/server.py",
                     "ae2claude_mcp/authoring.py", "ae2claude_mcp/frame_review.py", "ae2claude_mcp/script_library.py",
                     "ae2claude_mcp/skills.py", "ae2claude_mcp/skill_reports.py",
+                    "ae2claude_mcp/inspection/api.py", "ae2claude_mcp/inspection/motion.py",
+                    "ae2claude_mcp/history.py", "ae2claude_mcp/review.py",
                     "ae2claude_mcp/window_capture.py", "ae2claude_mcp/tailnet.py",
                     "ae2claude_mcp/builtin_skills/pv-preflight/SKILL.md",
                     "ae2claude_mcp/builtin_skills/motion-review/SKILL.md"}

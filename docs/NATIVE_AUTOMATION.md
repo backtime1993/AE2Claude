@@ -1,12 +1,35 @@
 # Native automation
 
-Native revision: `native-automation-20260919`. This is an additive extension of
-the existing AE2Claude bridge, queue and busy gate. It adds no service or dependency.
-This feature first landed after v4.3.1 and is included in v4.4.0.
+The 5.5 native revision is `native-automation-5.5`. The original v4.4 tools below
+share the queue and busy gate with the new native operations. For the additional
+inspection tools see [5.5 analysis and recovery](AE2Claude-5.5.md).
+Use matching AEX and Python files. A client update alone cannot load an SDK suite.
 Loaded native capability is identified by
 `/health` → `native.automationRevision` and `features.nativeAutomation`.
 
-## Entry points
+## Inspection operations in 5.5
+
+| Operation | Result and limits |
+| --- | --- |
+| `pixel_probe` | A composition, layer, or the upstream/downstream world of a zero-based effect. Straight RGBA at 8, 16 or 32 bits, capped at 32 MiB per world on the wire before compression. |
+| `render_changes` | AE video invalidation status for up to 512 time ranges, with a session-bound token. Expired or unknown tokens require a fresh read. |
+| `audio_pcm` | Mono composition mix for a bounded interval of up to 120 seconds. |
+
+Effect reads use LayerRenderOptionsSuite2, EffectSuite4, RenderSuite5 and WorldSuite3.
+The client compares two independent samples and checks the composition state.
+An effect can change bounds. Different-sized worlds are reported as incomparable.
+SDK rendering, video changes and projected geometry have different meanings.
+High-level analysis can involve several host requests.
+
+When the host advertises `features.frameDigest = "sha256-size-rgba/1"`,
+`render_frames` also accepts an optional `known_hashes` array in time order.
+Each lowercase SHA-256 covers two little-endian uint32 dimensions followed by
+the original RGBA bytes. An exact match returns `unchangedSha256` in place of
+`rgbaZlib`. Legacy callers that omit the field still receive every frame.
+The host may re-render invalidated frames to compare them. Only timestamp
+hits skip the frame checkout entirely.
+
+## Original entry points
 
 | MCP tool | AEBridge / `ae2claude call` method | Purpose and bounds |
 | --- | --- | --- |

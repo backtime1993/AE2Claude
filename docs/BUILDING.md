@@ -1,6 +1,6 @@
 # 构建、安装与回退
 
-v4.5.0 的 Windows x64 完整发布包包含已验收的 `build/Release/AE2Claude.aex`
+5.5.0 的 Windows x64 完整包包含 `build/Release/AE2Claude.aex`
 及同版本配套源码、脚本、预设和部署工具。另行提供的 wheel / sdist 只包含
 Python 客户端，不能代替原生插件。发布附件中的验证报告区分历史实机验收与本次打包检查。
 
@@ -22,10 +22,10 @@ MSBuild src\PyShiftAE\Win\PyShiftAE.vcxproj /p:Configuration=Release /p:Platform
 
 唯一部署产物为 `build/Release/AE2Claude.aex`。保留构建日志、源码提交和
 SHA-256；原生源码变化后重新构建，不能凭磁盘上存在 AEX 就当作当前产物。
-v4.5.0 复用 2026-09-29 已验收的原生二进制：发布源码的 `src` Git tree
-与验收提交 `df2708b` 一致，AEX SHA-256 为
-`aa5e9bbb8c5968faf3b84f7b87394c8f28568c790a1fbef4accd5f5dc3b584e8`。
-这不是重新编译或重新执行全部宿主写入测试的声明。
+5.5.0 已重编原生插件。加载后应显示 `native-automation-5.5`，并在
+`nativeOperations` 里提供 `pixel_probe`、`audio_pcm` 和 `render_changes`。
+更新客户端后也要重启仍在使用旧模块的常驻 MCP 进程。
+[5.5 使用与验证](AE2Claude-5.5.md)列出了两套宿主的测试条件。
 
 ## 构建公开发布包
 
@@ -38,7 +38,8 @@ v4.5.0 复用 2026-09-29 已验收的原生二进制：发布源码的 `src` Git
    `extensions/pin-clicker` 运行 `npm ci --omit=dev --no-audit --no-fund`。
 3. 确保目标 AE 的 `Support Files/python312.dll` 存在，关闭目标 AE。
 4. 运行 `deploy.bat`（优先已安装 Beta，否则最新受支持正式版）或 `deploy.bat "Adobe After Effects 2026"`。
-   同步包括 AEX、server、bridge、`ae_native_protocol.py`、旧 CLI、scripts 和 presets。
+   同步包括 AEX、server、bridge、`ae_native_protocol.py`、旧 CLI、scripts、presets 及 MCP 模块。
+   兼容面板随同一次事务更新，固定目标为 `Support Files/Scripts/ScriptUI Panels/AE2Claude Review.jsx`，不改其他面板。UXP 开发面板单独加载。
 5. 在重启前用以下命令逐文件核验，再启动 AE 并重启 MCP 客户端：
 
 ```powershell

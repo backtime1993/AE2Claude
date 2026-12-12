@@ -1,8 +1,10 @@
 # AE2Claude
 
+**AE2Claude 5.5.0** 提供逐效果画面对比、屏幕像素反查、连续运动与节拍分析，以及可核对的属性恢复。
+
 用中文让 **Codex、Claude Code** 等 AI 助手在 **After Effects** 里改图层、调关键帧，再对照修改前后的画面。支持 MCP、命令行和 Python。
 
-**[下载 Windows 完整包](https://github.com/backtime1993/AE2Claude/releases/latest)**　·　[快速开始](#快速开始)　·　[试改一个镜头](#试改一个镜头)　·　[文档](#文档)　·　[AE2Claude 5.2.0](https://github.com/backtime1993/AE2Claude/releases/tag/v5.2.0)
+**[5.5 画面反查与局部恢复](docs/AE2Claude-5.5.md)**　·　[快速开始](#快速开始)　·　[试改一个镜头](#试改一个镜头)　·　[文档](#文档)　·　[已公开的版本](https://github.com/backtime1993/AE2Claude/releases)
 
 > 让 ORBIT 标题从第 0 帧开始线性淡入，到第 24 帧结束，不透明度从 20% 变到 100%。只在首尾打关键帧，另取第 12 帧检查过渡。先给我看方案。
 
@@ -12,7 +14,7 @@
 
 ## 快速开始
 
-准备好 **Windows x64、Python 3.12 x64 和 uv**。下载 [5.2.0 完整包（ZIP）](https://github.com/backtime1993/AE2Claude/releases/download/v5.2.0/AE2Claude-5.2.0-windows-x64.zip)，解压到固定目录。
+准备好 **Windows x64、Python 3.12 x64 和 uv**。将配套的 Windows 完整包解压到固定目录，核对版本为 5.5.0。升级时一起更新客户端和 AE 原生插件。
 完整包已包含 AE 原生插件。使用源码或 Python wheel 时，请另行[构建或安装插件](docs/BUILDING.md)。
 
 ### 1. 安装到指定的 AE
@@ -27,7 +29,7 @@ uv sync --locked
 
 | AE 版本和验证情况 | 部署命令 | 连接端口 |
 | --- | --- | --- |
-| Beta · 27.0x63 | `.\deploy.bat "Adobe After Effects (Beta)"` | `18889` |
+| Beta · 27.1x71 | `.\deploy.bat "Adobe After Effects (Beta)"` | `18889` |
 | 2025 · 25.6.4x3 | `.\deploy.bat "Adobe After Effects 2025"` | `18925` |
 | 2026 · [待实测](docs/AE2026_COMPATIBILITY.md) | `.\deploy.bat "Adobe After Effects 2026"` | `18889` |
 
@@ -43,6 +45,8 @@ uv run --no-sync ae2claude status
 ```
 
 返回 `"ok": true` 后，核对 `project` 和 `comp` 是否对应当前工程和合成。只用命令行或 Python 的用户可以直接查看[使用示例](docs/USAGE.md)。
+
+分析或修改后，在 AE 的「窗口」菜单打开 **AE2Claude Review**，点击「最新报告」。Beta 27.1 还可通过 Adobe UXP Developer Tools 加载 **AE2Claude 镜头复核**，在面板内切换处理前、处理后、差异图，或按目录回看历次检查。也可以直接打开工具返回的离线网页。详见[如何复核](docs/AE2Claude-5.5.md#查看报告)。
 
 ### 3. 接入 AI 助手
 
@@ -102,6 +106,11 @@ uv run --no-sync ae2claude status
 
 | 想做什么 | 可以这样问助手 |
 | --- | --- |
+| 反查白边 | 先只读检查第 126 帧坐标 (882, 411)。沿预合成查到相关图层，给我看效果前、后和差异。 |
+| 估计影响 | 这张素材影响哪些总合成和渲染项？单列无法确定的表达式。 |
+| 连续检查 | 逐帧看第 0 到 48 帧，跟踪左上角，标出可能的停顿和跳变。改完复查，只重取失效的帧。 |
+| 对齐音乐 | 读出合成前 10 秒的节拍和乐句候选，把对应的整数帧列出来。 |
+| 局部回退 | 查看刚才的修改记录，只预检恢复标题的不透明度。已经手调过的属性不要动。 |
 | 检查动画 | 检查选中图层的关键帧，列出偏离合成帧网格的位置，先不要移动它们。 |
 | 检查画面 | 从这个镜头均匀取 6 帧做拼图，再按原始分辨率截取片尾字幕区域。 |
 | 修改包装 | 只替换标题里的年份，保留其余文字样式。先列出受影响的图层。 |
@@ -163,6 +172,7 @@ MCP 通过 `ae_skills` 发现任务，使用 `ae_skill` 准备任务，使用 `a
 | 主题 | 阅读入口 |
 | --- | --- |
 | 安装与升级 | [构建、安装与回退](docs/BUILDING.md) · [启动设置](docs/STARTUP.md) · [更新日志](CHANGELOG.md) |
+| 分析与复核 | [12 个分析与恢复工具、兼容面板和 UXP](docs/AE2Claude-5.5.md) |
 | 自动化 | [CLI、Python 与 Puppet](docs/USAGE.md) · [批量采样与关键帧](docs/NATIVE_AUTOMATION.md) · [Skill](docs/SKILLS.md) |
 | 合成与输出 | [文字、形状、MOGRT 与渲染](docs/PRODUCTION.md) · [拼图、差分与 JSX 脚本库](docs/FRAME_REVIEW_AND_LIBRARY.md) |
 | 开发与验证 | [测试指南](docs/TESTING.md) · [发布清单](docs/RELEASE_CHECKLIST.md) · [持续集成](https://github.com/backtime1993/AE2Claude/actions/workflows/ci.yml) |

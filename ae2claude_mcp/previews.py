@@ -8,6 +8,7 @@ from functools import cache
 from threading import Lock
 import math
 import os
+import re
 import tempfile
 import time
 import uuid
@@ -30,9 +31,14 @@ def prune_previews(*, max_age_hours: int = 24) -> int:
     # Only expire files bearing the prefixes produced by our preview pipeline.
     root = preview_root()
     patterns = ("frame-*.png", "grid-*.png", "diff-*.png", "compare-*.png",
-                "capture-*.json", "model-*.webp", "ae-ui-*.png")
+                "capture-*.json", "model-*.webp", "ae-ui-*.png",
+                "motion55-*.bin", "probe55-*.npy", "review55-*.json", "review55-*.html")
     for path in (path for pattern in patterns for path in root.glob(pattern)):
         try:
+            if path.name.startswith(("motion55-","probe55-","review55-")) and not re.fullmatch(
+                    r"(?:motion55-[a-f0-9]{32}\.bin|probe55-[a-f0-9]{32}\.npy|review55-[a-f0-9]{32}\.(?:json|html))",
+                    path.name):
+                continue
             if path.stat().st_mtime < cutoff:
                 path.unlink()
                 removed += 1

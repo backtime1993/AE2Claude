@@ -99,6 +99,7 @@ def method_descriptor(name: str) -> dict[str, Any]:
 
 def capabilities(query: str = "", category: str = "") -> dict[str, Any]:
     query = query.casefold().strip()
+    from .inspection.api import catalog
     category = category.casefold().strip()
     methods = []
     for name in public_bridge_methods():
@@ -146,6 +147,7 @@ def capabilities(query: str = "", category: str = "") -> dict[str, Any]:
             },
             "fallback": {"name": "jsx-single-dispatch", "types": ["ae-scriptable"]},
         },
+        "inspection": catalog(),
         "productionActions":option_schemas(),
         "nativeOperations": operation_contracts(),
         "methodCount": len(methods),

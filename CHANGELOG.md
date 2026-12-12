@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.5.0 · 2026-12-12
+
+- 通过原生插件对比单个效果前后的 8、16、32 位画面。支持局部读取、透明度与高光统计、OpenColorIO 转换，以及沿嵌套合成反查屏幕坐标。
+- 加入依赖和影响范围查询、摄像机投影、倒放与时间重映射。明确列出扫描上限、未解析引用和可能影响判断的混合方式。
+- 用 OpenCV 逐帧分析运动、跟踪特征、识别轮廓和估计配准。用 AE 的视频变化标记复用有效帧。合成音频可分析起音、节拍、频段和乐句候选。
+- 在受支持的方案执行时记录数值属性，也可手动建立基准。按属性恢复时先核验原工程和当前值，再回读结果。
+- 加入离线复核页和 ScriptUI 兼容面板。在 AE 2025 与 Beta 27.1 实测复核报告。在 Beta 27.1 通过 Adobe UXP Developer Tools 载入新版面板，核对了三幅图切换和目录翻页。
+- 原始通道统计保留透明区残色。差异图对比黑底和白底上的画面，避免把完全透明的区域误判成可见变化。
+- 本版需配套更新 AEX、桥接文件和客户端。见[操作示例、采样范围和恢复条件](docs/AE2Claude-5.5.md)。
+
 ## 5.2.0 · 2026-12-12
 
 - Added guarded shot edits with checkpoints, full work-area verification, adaptive previews and sampled before/after comparisons.

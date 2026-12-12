@@ -349,6 +349,7 @@
     <ClInclude Include="..\CoreLib\Project.h" />
     <ClInclude Include="..\CoreLib\PyCore.h" />
     <ClInclude Include="..\CoreSDK\CollectionSuites.h" />
+    <ClInclude Include="..\CoreSDK\NativeInspection.h" />
     <ClInclude Include="..\CoreSDK\CompSuites.h" />
     <ClInclude Include="..\CoreSDK\Core.h" />
     <ClInclude Include="..\CoreSDK\EffectSuites.h" />

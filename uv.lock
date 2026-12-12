@@ -10,11 +10,13 @@ resolution-markers = [
 
 [[package]]
 name = "ae2claude"
-version = "5.2.0"
+version = "5.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },
     { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "opencv-python-headless" },
     { name = "pillow" },
     { name = "pyyaml" },
     { name = "scikit-image" },
@@ -30,6 +32,8 @@ test = [
 requires-dist = [
     { name = "mcp", specifier = ">=1.27,<2" },
     { name = "numpy", specifier = ">=2,<3" },
+    { name = "opencolorio", specifier = ">=2.4,<3" },
+    { name = "opencv-python-headless", specifier = ">=4.10,<5" },
     { name = "pillow", specifier = ">=11,<13" },
     { name = "pyyaml", specifier = ">=6,<7" },
     { name = "scikit-image", specifier = ">=0.25,<1" },
@@ -456,6 +460,51 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/b7/b5/4da41c328788f575838f97a098fe8ca691ebc6f6fd73ad4a262ee40b184d/numpy-2.5.4-cp315-cp315t-win32.whl", hash = "sha256:ad62a416ddcf863bf44bba76fbf6b53366ab0692e294f51cae4b5fbe0d246788", size = 6335804, upload-time = "2026-10-10T20:05:19.921Z" },
     { url = "https://files.pythonhosted.org/packages/98/94/6482ddfa3d312490cb9358f375bf2ad56427dbea8769187158e94d653753/numpy-2.5.4-cp315-cp315t-win_amd64.whl", hash = "sha256:38f47be9f74ab870d2633b5456ae519c43758a8d1fd05342f0ce4ecc034396ee", size = 12890095, upload-time = "2026-10-10T20:05:21.875Z" },
     { url = "https://files.pythonhosted.org/packages/48/7f/c2d1b436b6e7cfebac140c2579a298344b85f2991a2ce5c3615cefb29400/numpy-2.5.4-cp315-cp315t-win_arm64.whl", hash = "sha256:7a14a461d9340f1b46b8648578aed9cdb8b3b018a8fac6c1dde2c9192a01a87f", size = 10883718, upload-time = "2026-10-10T20:05:28.547Z" },
+]
+
+[[package]]
+name = "opencolorio"
+version = "2.6.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/74/daaec42e86464f114bb908753f73e7b4c5b553829c31c8801708865b3c67/opencolorio-2.6.0.tar.gz", hash = "sha256:b124f4573e425e17764e64d1fdac51a956e066b905c8a7f8712410b3103d2ef0", size = 14028561, upload-time = "2026-10-01T02:29:33.154Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/98/de/68bd79138e70bb92d8c6f46ee6eded2eac7f651413a08915ed532c50043b/opencolorio-2.6.0-cp312-cp312-macosx_10_15_x86_64.whl", hash = "sha256:d28864f115f3dda50bdfc90ddef5ec15ed3b25de7f79610206e9f7b8db95d92a", size = 6436961, upload-time = "2026-10-01T02:29:01.64Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/38/d85956b6d39c1c04a563621cce897b2135b46c2e0a179fdec5da15c301e4/opencolorio-2.6.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:8cdf54595a1b6d9843aee7b4a5bf58b8e9b16436ef207adfc8677cbe1000ecb1", size = 5801482, upload-time = "2026-10-01T02:29:03.284Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/fc/1209cc1b3d7dd51dd5abd66e8511c4f8ee43e01acd2d8176af7afe92a952/opencolorio-2.6.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:223e419475da0722973669ab29fb1f7099d7f893412618455708f2d727ea9c3b", size = 6484989, upload-time = "2026-10-01T02:29:04.93Z" },
+    { url = "https://files.pythonhosted.org/packages/49/ab/ff66fc47e4003c3487a50d405bb6553c7759f2e870b72fd4f026abb8ff6e/opencolorio-2.6.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d023bb26f0a2e85997ea8e86e3e9a8fa43fd632fe26734732159bc6c3da5915f", size = 7076092, upload-time = "2026-10-01T02:29:06.528Z" },
+    { url = "https://files.pythonhosted.org/packages/72/3d/1f7c81e2fabe0dd64057c8daeea5218ed77b74c3d32320ad979b45b84737/opencolorio-2.6.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a012ebd9bec55a7994870de6231a46a486476b527c5cb5c3b0c4d66bd34965fa", size = 7140020, upload-time = "2026-10-01T02:29:08.598Z" },
+    { url = "https://files.pythonhosted.org/packages/08/95/fe9d212fc50e3a576883924fec9c6202bb615b0116bfc45cb36316ed8e0e/opencolorio-2.6.0-cp312-cp312-win_amd64.whl", hash = "sha256:89fd094448a0cacc8998fcc8e3631f3721548c106c592aad90bd8cbaf1165d5d", size = 3933809, upload-time = "2026-10-01T02:29:10.353Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/fb/8c73a9eb5d1e7f2ab9d29b6fe003710c921042031a8081d72adba8fcac39/opencolorio-2.6.0-cp313-cp313-macosx_10_15_x86_64.whl", hash = "sha256:63100c633ad868e674ef9f69d3985345561744e052fc1229e5a6fd97351bf7f5", size = 6436881, upload-time = "2026-10-01T02:29:12.25Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/65/f0b8ae047ac1a20508a5df5508ad8e59e691260aaf5aaa601111d71488a0/opencolorio-2.6.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:b9981290081e818860de7726aa2163e59e3ec24c125e69aa3102070cbb8595ca", size = 5801541, upload-time = "2026-10-01T02:29:13.803Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/7a/07da8ddc4b3b012f9c5f6bc363af0f6a48effddd516082a31def6ccd3beb/opencolorio-2.6.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:69e08ecdd57f3eaaacd1007784b9f420f743143b01cb5b104baf682b8577940c", size = 6485004, upload-time = "2026-10-01T02:29:15.352Z" },
+    { url = "https://files.pythonhosted.org/packages/19/f6/1aedcee63eabdac38a45e97bb5798f2448923385096b54088e1241a200ff/opencolorio-2.6.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:8b12eb9a2887dae884f4304fb70085d87a4008e9902209bc6361fd046e3feb65", size = 7072829, upload-time = "2026-10-01T02:29:17.009Z" },
+    { url = "https://files.pythonhosted.org/packages/da/9f/eff43cf566cf9107a4bbc88bdd4cd47d18b1821129c7f62357257b258069/opencolorio-2.6.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:06d1375e3125045ae83cdb66bd83ab6d8f187ed243cde35a1417c6a3eb161901", size = 7146538, upload-time = "2026-10-01T02:29:18.773Z" },
+    { url = "https://files.pythonhosted.org/packages/01/6e/c87279e5082f70740579e187904ab38e14baec768503d4fda90873d42d66/opencolorio-2.6.0-cp313-cp313-win_amd64.whl", hash = "sha256:9f389e858b7cb075a4fa6a0ab893b2cecd0267ac582d6d9992c755d69209a80c", size = 3933696, upload-time = "2026-10-01T02:29:20.328Z" },
+    { url = "https://files.pythonhosted.org/packages/db/0e/0a2a162db41d9423e5105b41005465a6ba1f873977577db9f1216a0a08b7/opencolorio-2.6.0-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:2e31625ffac03ee581b89c50931b2ad4ca498c7e5c9a1b347b5311b1c154001b", size = 6436529, upload-time = "2026-10-01T02:29:22.402Z" },
+    { url = "https://files.pythonhosted.org/packages/17/56/5a7e2204201180a9cf342cb896683653321341e34fae9d7b746488be03a3/opencolorio-2.6.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:799226324bcda303541fff60dae928bcee65dbba3f45e073a15845d27ba96d41", size = 5795849, upload-time = "2026-10-01T02:29:24.235Z" },
+    { url = "https://files.pythonhosted.org/packages/31/96/f0e7fa92a7073eff79267fee0632f430e40c7b6645245c2294556d309b6e/opencolorio-2.6.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:13a0e984f4f55de2a3249685247e38ae49154d14e8494300aa76af470ba9a81b", size = 6498581, upload-time = "2026-10-01T02:29:26.133Z" },
+    { url = "https://files.pythonhosted.org/packages/42/25/0a703fd9e46bbf9f9e8303cc24ea3aca42c4c2e1479d33ade7a6b6b5ddaf/opencolorio-2.6.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:fb6c05b63c77eb811e5c9c318969c2a532fabf23f8cbfe96c3c904623afb7b92", size = 7074466, upload-time = "2026-10-01T02:29:27.779Z" },
+    { url = "https://files.pythonhosted.org/packages/27/0f/e50d6e708310038c562820b42de02e0467543d95931e682986e34d71cb2f/opencolorio-2.6.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f6ad5de1e3b0b8ba7945f116213e626cc1b910beaec560c08317efb6e2e2f61a", size = 7149224, upload-time = "2026-10-01T02:29:29.679Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/5c/f77590556c4676035f2ba07283614143c95ff9edd443da8a24d6b75a8f92/opencolorio-2.6.0-cp314-cp314-win_amd64.whl", hash = "sha256:6b4daf1f2c74ef4b035ec7898a1a5f366ecbe6ba7feaaddb9b7b1e40bf9369d0", size = 4103522, upload-time = "2026-10-01T02:29:31.328Z" },
+]
+
+[[package]]
+name = "opencv-python-headless"
+version = "4.14.0.94"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/67/8a/51ff1c6287be0b6cd3070cf095875da4ff7d6eda38507e6ada5608786a78/opencv_python_headless-4.14.0.94.tar.gz", hash = "sha256:4afa2ea1214453648be88259f035712454faa9039b686de7753569ba8eec1577", size = 96405664, upload-time = "2026-07-28T19:23:48.758Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9a/56/12f9b05628cf4ab6aad54479b9124f7c1f2f92b6a4e47c071beb63d926a2/opencv_python_headless-4.14.0.94-cp37-abi3-macosx_13_0_arm64.whl", hash = "sha256:bc7db37dc234f7bb3190a158fd9dd750357246fc7d8adb23698843ef721a993b", size = 46491231, upload-time = "2026-07-29T03:52:11.902Z" },
+    { url = "https://files.pythonhosted.org/packages/23/3b/2f9c42466f62aa27e97aaf6c9d914008895ecde28013ba4beed7f541f593/opencv_python_headless-4.14.0.94-cp37-abi3-macosx_14_0_x86_64.whl", hash = "sha256:1777f43c9fa064f54b916ad70d944b4fde0a644a17e49f04a966bb24a4b5f1e1", size = 33084176, upload-time = "2026-07-28T20:05:59.902Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/91/83c51e3fe000b5dfce4f3be5c5d320e07ebab5c1742abc4e45674503f90f/opencv_python_headless-4.14.0.94-cp37-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:29714d7716dbfddf9fec20ffb878765e94ccaecd7d3ebd6750877420296e2dc5", size = 35405458, upload-time = "2026-07-28T19:19:29.997Z" },
+    { url = "https://files.pythonhosted.org/packages/de/06/14c8c5d331bc72738683a9b227966aceaa4c6d08752f33d64578aebcb6f8/opencv_python_headless-4.14.0.94-cp37-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:5e02669eac0ba67b2a22d7245af1e8ee1a2ef1185ee526a063d8f0555224bd52", size = 57534165, upload-time = "2026-07-28T19:19:52.742Z" },
+    { url = "https://files.pythonhosted.org/packages/3f/0e/0b98bd582582253f61c4506f9b465cf5a8aa7fa4f7237dd99e1b5151a159/opencv_python_headless-4.14.0.94-cp37-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:97c6e818c6f71c0cfa214e12293b1d0266d679c38f4e086de08357c8ac6ece0d", size = 38104309, upload-time = "2026-07-28T19:20:08.818Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/ce/7f538891722a4f06921419d55bac6f41729258d54442861edb2de0dbdf5e/opencv_python_headless-4.14.0.94-cp37-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:211e581f5a4670acbbe08fff36a35e9946039d2eea28b80394632d036d1be527", size = 61960165, upload-time = "2026-07-28T19:20:33.074Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/91/ded03abad74d7264fa6bc7c923d7cade6f94a9023eeb372cfad54c2d0334/opencv_python_headless-4.14.0.94-cp37-abi3-win32.whl", hash = "sha256:f70296aa7ac9d7ade0d925c43fdc006c83e20a23f30e2f40f1b82c74a7a54460", size = 33030271, upload-time = "2026-07-28T18:32:39.447Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/8d/db8673846ee53cbb5de4c2b4decc11cf733e203eb7d5146297869f69bd48/opencv_python_headless-4.14.0.94-cp37-abi3-win_amd64.whl", hash = "sha256:cbed65415b8f6a9541c705afe3e64795840524d0ff3bc58f507826284a1dc64b", size = 41028030, upload-time = "2026-07-28T18:32:36.724Z" },
 ]
 
 [[package]]

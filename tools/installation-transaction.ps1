@@ -17,11 +17,32 @@ function Install-StagedFile {
     }
 }
 
+function Get-ReviewPanelPath {
+    param([Parameter(Mandatory)][string]$PluginDirectory)
+    $plugins = [IO.Path]::GetFullPath($PluginDirectory).TrimEnd('\')
+    $support = Split-Path -Parent $plugins
+    if ((Split-Path -Leaf $plugins) -ne 'Plug-ins' -or (Split-Path -Leaf $support) -ne 'Support Files') {
+        throw 'Expected the Plug-ins directory of an After Effects installation.'
+    }
+    $target = $support
+    foreach ($segment in @('Scripts', 'ScriptUI Panels', 'AE2Claude Review.jsx')) {
+        $target = Join-Path $target $segment
+        if (Test-Path -LiteralPath $target) {
+            $entry = Get-Item -LiteralPath $target -Force
+            if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Refusing redirected ScriptUI deployment path: $target"
+            }
+        }
+    }
+    return $target
+}
+
 function Invoke-DeploymentTransaction {
     param(
         [Parameter(Mandatory)][object[]]$Entries,
         [Parameter(Mandatory)][string]$PluginDirectory,
-        [Parameter(Mandatory)][string]$BackupPath
+        [Parameter(Mandatory)][string]$BackupPath,
+        [switch]$IncludeReviewPanel
     )
     $ErrorActionPreference = 'Stop'
     $root = [IO.Path]::GetFullPath($PluginDirectory).TrimEnd('\') + '\'
@@ -35,10 +56,13 @@ function Invoke-DeploymentTransaction {
         # before replacing even the first installed byte.
         foreach ($entry in $Entries) {
             $destination = [IO.Path]::GetFullPath($entry.destination)
-            if (-not $destination.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+            if ($destination.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+                $relative = $destination.Substring($root.Length)
+            } elseif ($IncludeReviewPanel -and $destination -eq (Get-ReviewPanelPath -PluginDirectory $PluginDirectory)) {
+                $relative = 'Scripts\ScriptUI Panels\AE2Claude Review.jsx'
+            } else {
                 throw "Deployment destination escapes plugin directory: $destination"
             }
-            $relative = $destination.Substring($root.Length)
             $backup = [IO.Path]::GetFullPath((Join-Path $BackupPath $relative))
             if (-not $backup.StartsWith($backupRoot, [StringComparison]::OrdinalIgnoreCase)) {
                 throw 'Backup path escapes backup directory'

@@ -1,11 +1,16 @@
 """Shared, dependency-free validation for the structured C++ automation endpoint."""
 from __future__ import annotations
 
+import hashlib
 import math
+import struct
 from typing import Any
 
-REVISION = "native-automation-20260926"
+REVISION = "native-automation-5.5"
 OPERATIONS = {
+    "pixel_probe": "native_pixel_probe",
+    "audio_pcm": "native_audio_pcm",
+    "render_changes": "native_render_changes",
     "set_stream_flag":"native_set_stream_flag",
     "audio_envelope":"native_audio_envelope",
     "text_outlines":"native_text_outlines",
@@ -28,14 +33,26 @@ LAYER_FLAGS = frozenset({"enabled", "audio_active", "effects_active", "motion_bl
 BLEND_MODES = frozenset({"normal", "add", "multiply", "screen", "overlay", "difference"})
 
 
+def frame_digest(width: int, height: int, rgba: bytes) -> str:
+    """Fingerprint exact RGBA bytes and their layout before transport compression."""
+    if not 0 < width <= 1000000 or not 0 < height <= 1000000 or len(rgba) != width * height * 4:
+        raise ValueError("invalid_frame_layout")
+    digest = hashlib.sha256(struct.pack("<II", width, height))
+    digest.update(rgba)
+    return digest.hexdigest()
+
+
 def operation_contracts(available=None) -> dict:
     """Static discovery without starting AE. Availability comes from live health."""
     limits = {
+        "pixel_probe": {"bits": [8, 16, 32], "downsample": 16, "rawBytes": 33554432},
+        "audio_pcm": {"seconds": 120, "sampleRate": 22050, "channels": 1},
+        "render_changes": {"ranges": 512, "videoOnly": True},
         "get_keyframes_batch": {"targets":128,"total_keys":16384},
         "property_batch":{"operations":256}, "inspect_streams":{"nodes":4096},
         "set_stream_flag":{"path":64},
         "audio_envelope":{"seconds":120},"text_outlines":{"vertices":65536},
-        "render_frames": {"times": 16, "downsample": 16, "rawBytes": 33554432},
+        "render_frames": {"times": 16, "downsample": 16, "rawBytes": 33554432, "known_hashes": 16},
         "snapshot": {"max_items": 2000, "max_layers": 2000},
         "sample_property": {"times": 2048},
         "sample_properties": {"properties": 64, "times": 2048, "total_samples": 4096},
@@ -120,7 +137,47 @@ def normalize_request(operation: str, arguments: dict) -> dict:
     def take(name: str, default: Any = None) -> Any:
         return remaining.pop(name, default)
     result = {} if operation == "footage_inventory" else {"comp_id": _integer(take("comp_id", 0), "comp_id", 0, 2_147_483_647)}
-    if operation=="set_stream_flag":
+    if operation in {"pixel_probe", "audio_pcm", "render_changes"} and not result["comp_id"]:
+        raise ValueError("inspection requires an explicit comp_id")
+    if operation == "pixel_probe":
+        roi = take("roi", [])
+        if not isinstance(roi, list) or len(roi) not in (0, 4):
+            raise ValueError("roi requires [left, top, right, bottom]")
+        result.update(layer_id=_integer(take("layer_id", 0), "layer_id", 0, 2147483647),
+                      time=_time(take("time", 0)), depth=_integer(take("depth", 32), "depth", 8, 32),
+                      effect_index=_integer(take("effect_index", -1), "effect_index", -1, 4095),
+                      stage=take("stage", "output"),
+                      downsample=_integer(take("downsample", 1), "downsample", 1, 16),
+                      roi=[_integer(v, "roi", 0, 30000) for v in roi])
+        if result["depth"] not in (8, 16, 32) or result["time"] < 0:
+            raise ValueError("expect a valid depth and nonnegative time")
+        if result["effect_index"] < 0:
+            if result["stage"] != "output":
+                raise ValueError("before/after requires effect_index")
+        elif not result["layer_id"] or result["stage"] not in ("before", "after"):
+            raise ValueError("effect requires layer_id and before/after stage")
+        if roi and (roi[0] >= roi[2] or roi[1] >= roi[3] or result["downsample"] != 1 or
+                    (roi[2]-roi[0])*(roi[3]-roi[1])*result["depth"]//2 > 33554432):
+            raise ValueError("invalid pixel region or exceeds 32 MiB")
+    elif operation == "render_changes":
+        token = take("since", "")
+        if not isinstance(token, str) or token and (
+                len(token) != 32 or any(c not in "0123456789abcdef" for c in token)):
+            raise ValueError("since must be a returned video token")
+        ranges = []
+        for entry in _list(take("ranges"), "ranges", 512):
+            if not isinstance(entry, list) or len(entry) != 2:
+                raise ValueError("each range requires [start, duration] in seconds")
+            start, length = map(_time, entry)
+            if start < 0 or length < .000001:
+                raise ValueError("invalid time interval")
+            ranges.append([start, length])
+        result.update(since=token, ranges=ranges)
+    elif operation == "audio_pcm":
+        result.update(start=_time(take("start", 0)), duration=_number(take("duration")))
+        if result["start"] < 0 or not 0 < result["duration"] <= 120:
+            raise ValueError("invalid audio interval")
+    elif operation=="set_stream_flag":
         flag=take("flag")
         if flag not in ("active","hidden"):raise ValueError("flag must be active or hidden")
         result.update(layer_id=_integer(take("layer_id"),"layer_id",1,2147483647),path=_path(take("path")),flag=flag,
@@ -165,6 +222,14 @@ def normalize_request(operation: str, arguments: dict) -> dict:
         roi = take("roi", [])
         if not isinstance(samples, list) or len(samples) > 16:
             raise ValueError("times must contain at most 16 seconds")
+        if "known_hashes" in remaining:
+            hashes = _list(take("known_hashes"), "known_hashes", 16)
+            if len(hashes) != len(samples) or any(
+                not isinstance(value, str) or len(value) != 64 or
+                any(c not in "0123456789abcdef" for c in value) for value in hashes
+            ):
+                raise ValueError("known_hashes requires one lowercase SHA-256 per sample time")
+            result["known_hashes"] = list(hashes)
         if not isinstance(roi, list) or len(roi) not in (0, 4):
             raise ValueError("roi requires [left,top,right,bottom]")
         result.update(times=[_time(t) for t in samples],display=_boolean(take("display",False),"display"),
