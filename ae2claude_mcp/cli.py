@@ -61,9 +61,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"ae2claude {__version__}")
     parser.add_argument("--format", choices=("json", "text", "ndjson"), default="json")
-    parser.add_argument("--port", type=int, default=None)
+    route = parser.add_mutually_exclusive_group()
+    route.add_argument("--port", type=int, default=None)
+    route.add_argument("--pid", type=int, default=None, help="AE process from instances")
     parser.add_argument("--timeout", type=int, default=None, help="bridge timeout in seconds")
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("instances", help="discover AE processes and session-pinned targets")
+    receipt = sub.add_parser("receipt", help="read the result of a previous write without opening AE")
+    receipt.add_argument("request_id")
     analysis = sub.add_parser("analyze", help="5.5 analysis, history and controlled property recovery")
     analysis.add_argument("action", nargs="?", help="omit for the offline action catalog")
     analysis.add_argument("file", nargs="?", help="JSON options file, or - for stdin")
@@ -143,6 +148,7 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--keep-going", action="store_true")
     batch.add_argument("--confirm", action="store_true")
     batch.add_argument("--request-id", default=None)
+    batch.add_argument("--target", type=_json_value, help="target object from instances")
 
     call = sub.add_parser("call", help="invoke one self-described bridge method")
     call.add_argument("method")
@@ -159,10 +165,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 def dispatch(args: argparse.Namespace) -> Any:
     if args.port is not None:
+        os.environ.pop("AE2CLAUDE_PID", None)
         os.environ["AE2CLAUDE_PORT"] = str(args.port)
+    if getattr(args,"pid",None) is not None:
+        os.environ["AE2CLAUDE_PID"] = str(args.pid)
     if args.timeout is not None:
         os.environ["AE2CLAUDE_TIMEOUT"] = str(args.timeout)
 
+    if args.command == "instances":
+        from .server import ae_instances
+        return ae_instances()
+    if args.command == "receipt":
+        from .receipts import lookup
+        require_enabled()
+        return lookup(args.request_id)
     if args.command == "analyze":
         from .inspection.api import catalog, run
         if not args.action or args.schema:
@@ -206,12 +222,16 @@ def dispatch(args: argparse.Namespace) -> Any:
         plan = _read_json_document(args.file)
         return edit_shot(**plan, dry_run=not args.apply, save_current_aep=args.save_current_aep, confirm=args.confirm)
     if args.command == "batch":
+        target = getattr(args,"target",None)
+        if target is not None and (not target or args.port is not None or getattr(args,"pid",None) is not None):
+            raise ValueError("use only one explicit target from instances")
         return execute_batch(
             _read_json_document(args.file),
             dry_run=args.dry_run,
             fail_fast=not args.keep_going,
             confirm=args.confirm,
             request_id=args.request_id,
+            target=target,
         )
     if args.command == "call":
         result = call_bridge_method(

@@ -1,4 +1,5 @@
 #include "CoreSDK/HostEvents.h"
+#include "CoreSDK/LocalPipe.h"
 
 /*	
 	PyShiftAE.cpp
@@ -370,6 +371,7 @@ DeathHook(
 	if (pythonThread.joinable()) {
 		pythonThread.join();
 	}
+	LocalPipe::stop();
 
 	SessionManager::GetInstance().cleanAll();
 	return err;
@@ -398,7 +400,7 @@ UpdateMenuHook(
 			suites.CommandSuite1()->AEGP_CheckMarkMenuCommand(manifests->manifests[i].command, out_thumb_is_shownB && out_panel_is_frontmostB);
 		}
 	}
-	ERR(suites.CommandSuite1()->AEGP_EnableCommand(PyShift));
+	if (pythonThreadRunning) ERR(suites.CommandSuite1()->AEGP_EnableCommand(PyShift));
 	return err;
 }
 
@@ -460,7 +462,7 @@ CommandHook(
 	SuiteHelper<AEGP_PanelSuite1>	i_ps(sP);
 
 	HostEvents::add("command",0,0,command);
-	if (command == PyShift) {
+	if (pythonThreadRunning && command == PyShift) {
 		std::cout << "PyShift Command Received" << std::endl;
 
 		// Get the main window handle of After Effects
@@ -567,13 +569,20 @@ EntryPointFunc(
         renderMonitor=static_cast<const AEGP_RenderQueueMonitorSuite1*>(monitorSuite);
         if(renderMonitor)monitorRegistered=!renderMonitor->AEGP_RegisterListener(PyShiftAE,nullptr,&monitorCallbacks);
     }
-	shouldExitPythonThread = false;
-	pythonThreadRunning = true;
-	startPythonThread(shouldExitPythonThread, scriptQueueMutex, scriptAddedCond, scriptExecutionQueue);
+    bool pipeReady = false;
+    try { pipeReady = LocalPipe::start(LocalPipe::sdkRequest); }
+    catch (...) { OutputDebugStringW(L"AE2Claude: local pipe unavailable\n"); }
+    wchar_t lite[2]{};
+    const bool pipeOnly = pipeReady && GetEnvironmentVariableW(L"AE2CLAUDE_PIPE_ONLY",lite,2)==1 && lite[0]==L'1';
+    if (!pipeOnly) {
+        shouldExitPythonThread = false;
+        pythonThreadRunning = true;
+        startPythonThread(shouldExitPythonThread, scriptQueueMutex, scriptAddedCond, scriptExecutionQueue);
+    }
 	
 	ERR(suites.CommandSuite1()->AEGP_GetUniqueCommand(&PyShift));
 
-	ERR(suites.CommandSuite1()->AEGP_InsertMenuCommand(PyShift,
+	if (!pipeOnly) ERR(suites.CommandSuite1()->AEGP_InsertMenuCommand(PyShift,
 		"Run Script (.py)",
 		AEGP_Menu_FILE,
 		AEGP_MENU_INSERT_SORTED));

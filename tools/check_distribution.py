@@ -79,6 +79,8 @@ async def discover():
                         "ae_skills", "ae_skill", "ae_skill_execute", "ae_skill_run", "ae_capture_blocked_ui"}
             result = await session.call_tool("ae_tools", {})
             required.update("ae_"+name for name in ACTIONS)
+            required.update({"ae_instances", "ae_instance_batch", "ae_batch", "ae_receipt",
+                             "ae_rehearse_edit", "ae_watch_impact", "ae_verify_impact"})
             colors = await session.call_tool("ae_invoke", {"name":"ae_color_spaces","arguments":{}})
             assert not colors.isError and "ACEScg" in colors.content[0].text
             catalog = {row["name"] for row in json.loads(result.content[0].text)["tools"]}

@@ -1,6 +1,6 @@
 # AE2Claude
 
-**AE2Claude 5.5.0** 提供逐效果画面对比、屏幕像素反查、连续运动与节拍分析，以及可核对的属性恢复。
+**AE2Claude 5.6.0** 支持通过 Windows 命名管道直接执行脚本和传输二进制画面，可发现多个 AE 实例。原有批量处理、HTTP 和 Python 功能继续可用。[下载 Windows x64 完整包](https://github.com/backtime1993/AE2Claude/releases/download/v5.6.0/AE2Claude-5.6.0-windows-x64.zip) · [5.6 连接、预演和复核](docs/AE2Claude-5.6.md)
 
 用中文让 **Codex、Claude Code** 等 AI 助手在 **After Effects** 里改图层、调关键帧，再对照修改前后的画面。支持 MCP、命令行和 Python。
 
@@ -14,7 +14,7 @@
 
 ## 快速开始
 
-准备好 **Windows x64、Python 3.12 x64 和 uv**。将配套的 Windows 完整包解压到固定目录，核对版本为 5.5.0。升级时一起更新客户端和 AE 原生插件。
+准备好 **Windows x64、Python 3.12 x64 和 uv**。将配套的 Windows 完整包解压到固定目录，核对客户端和 AE 原生插件来自同一版本。升级时一起更新两者。
 完整包已包含 AE 原生插件。使用源码或 Python wheel 时，请另行[构建或安装插件](docs/BUILDING.md)。
 
 ### 1. 安装到指定的 AE
@@ -35,7 +35,7 @@ uv sync --locked
 
 ### 2. 确认连到了正确的工程
 
-启动目标 AE，打开一个工程和合成。Beta 与 2026 共用端口，请只启动其中一个。
+启动目标 AE，打开一个工程和合成。Beta 与 2026 的默认端口相同，同时运行时请通过实例列表选择目标。
 在刚才的 PowerShell 窗口设置对应端口，再检查连接。
 
 ```powershell
@@ -47,6 +47,14 @@ uv run --no-sync ae2claude status
 返回 `"ok": true` 后，核对 `project` 和 `comp` 是否对应当前工程和合成。只用命令行或 Python 的用户可以直接查看[使用示例](docs/USAGE.md)。
 
 分析或修改后，在 AE 的「窗口」菜单打开 **AE2Claude Review**，点击「最新报告」。Beta 27.1 还可通过 Adobe UXP Developer Tools 加载 **AE2Claude 镜头复核**，在面板内切换处理前、处理后、差异图，或按目录回看历次检查。也可以直接打开工具返回的离线网页。详见[如何复核](docs/AE2Claude-5.5.md#查看报告)。
+
+### 同时处理两个工程
+
+Beta 和 2025 分别使用各自的入口。需要两个 Beta 时，先正常启动第一个，在 PowerShell 7 运行 `./tools/start-second-beta.ps1`。它检查主实例，正常启动第二个编辑器并核对进程和连接。两个窗口都不会自动收起。已连接时复用，遇到端口冲突或实例归属不明时停止。第二个 Beta 使用本机端口 `19271`，不会在主实例退出后自动接管 `18889`。两个工程要用不同的文件和输出目录。
+
+在默认 Beta 工作区使用 `ae_invoke` 调用 `ae_instances`，核对两个工程的路径、未保存状态和活动合成。再用 `ae_invoke` 调用 `ae_instance_batch`，传入所选实例完整的 `target` 和与 `ae_batch` 相同的 `operations`。每个批次独立连接，逐项核对工程路径，沿用原有权限。切换、另存或重启后先重新发现。未保存工程都显示为 `unsaved`，此时应先核对内容。普通 `ae_batch` 仍只指向默认实例。
+
+运行 `ae2claude instances` 可列出可用实例。Python 客户端使用 `AEBridge(pid=target["pid"], expected_session=target["sessionId"])` 连接原生实例。旧版目标只有端口时使用 `AEBridge(port=target["port"], expected_session=target["sessionId"])`。长脚本仍需在写入时核对工程和图层。第二个 Beta 不使用主实例的 PinClicker 桌面辅助。
 
 ### 3. 接入 AI 助手
 
@@ -172,6 +180,7 @@ MCP 通过 `ae_skills` 发现任务，使用 `ae_skill` 准备任务，使用 `a
 | 主题 | 阅读入口 |
 | --- | --- |
 | 安装与升级 | [构建、安装与回退](docs/BUILDING.md) · [启动设置](docs/STARTUP.md) · [更新日志](CHANGELOG.md) |
+| 5.6 新功能 | [命名管道、断线回执、跨合成检查、双开预演与闪帧溯源](docs/AE2Claude-5.6.md) |
 | 分析与复核 | [12 个分析与恢复工具、兼容面板和 UXP](docs/AE2Claude-5.5.md) |
 | 自动化 | [CLI、Python 与 Puppet](docs/USAGE.md) · [批量采样与关键帧](docs/NATIVE_AUTOMATION.md) · [Skill](docs/SKILLS.md) |
 | 合成与输出 | [文字、形状、MOGRT 与渲染](docs/PRODUCTION.md) · [拼图、差分与 JSX 脚本库](docs/FRAME_REVIEW_AND_LIBRARY.md) |

@@ -33,7 +33,7 @@ import urllib.parse
 import http.client
 from typing import Optional, List, Dict, Any, Tuple, Union
 
-__version__ = "5.5.0"
+__version__ = "5.6.0"
 
 @lru_cache(maxsize=1)
 def _puppet_extension_path():
@@ -46,9 +46,13 @@ def _puppet_extension_path():
     return spec.origin if spec else None
 
 
+BETA_PORT = 18889
+SECOND_BETA_PORT = 19271
+
+
 def installed_bridge_port(script_path):
     installation = Path(script_path).resolve().parent.parent.parent.name.casefold()
-    return 18925 if installation == "adobe after effects 2025" else 18889
+    return 18925 if installation == "adobe after effects 2025" else BETA_PORT
 
 
 def configured_bridge_port():
@@ -56,6 +60,8 @@ def configured_bridge_port():
 
 
 def pin_port_for_bridge(port):
+    if port not in (18925, BETA_PORT):
+        raise RuntimeError("PinClicker is not instance-aware on a second Beta or dynamic instance")
     return 8925 if port == 18925 else 8891
 
 
@@ -576,7 +582,7 @@ def _layer_names(names, label):
 
 class AEBridge:
     """
-    AE2Claude Bridge v5.5.0 - Agent-native API for After Effects.
+    AE2Claude Bridge v5.6.0 - Agent-native API for After Effects.
 
     Design principles:
     - One method = one AE logical action (no fat methods)
@@ -596,18 +602,26 @@ class AEBridge:
     """
 
     def __init__(self, port: Optional[int] = None, timeout: int = 30,
-                 auto_dismiss: bool = False, **_ignored):
+                 auto_dismiss: bool = False, expected_session: Optional[str] = None,
+                 pid: Optional[int] = None, **_ignored):
         """
         Args:
             port: PyShiftAE HTTP 服务器端口 (默认 18889)
             timeout: HTTP 请求超时秒数
             auto_dismiss: 是否启动 Dialog Dismisser 后台线程
         """
+        if pid is None and port is None and os.environ.get("AE2CLAUDE_PID"):
+            pid = int(os.environ["AE2CLAUDE_PID"])
+        if pid is not None and port is not None:
+            raise ValueError("choose a PID or a legacy port, never both")
+        self._pipe = None
+        self._pid = pid
         port = configured_bridge_port() if port is None else port
         self.port = port
         self.timeout = timeout
         self._base_url = f"http://127.0.0.1:{port}"
         self.health = {}
+        self._expected_session = expected_session
         self._dismiss_thread = None
         self._dismiss_running = False
         self.last_jsx_error = None
@@ -629,13 +643,55 @@ class AEBridge:
 
     def _check_connection(self):
         """验证 PyShiftAE HTTP 服务器可达"""
+        from ae2claude_mcp import local_pipe
+        mode = os.environ.get("AE2CLAUDE_TRANSPORT", "auto").lower()
+        if mode not in ("auto", "http", "pipe"):
+            raise ValueError("AE2CLAUDE_TRANSPORT must be auto, pipe or http")
+        pin = getattr(self, "_pid", None)
+        if pin is not None:
+            identity = local_pipe.hello(pin, self._expected_session)
+            self._expected_session = identity["sessionId"]
+            self.port = identity["port"]
+            self._base_url = f"http://127.0.0.1:{self.port}"
+            if not self.port:
+                if mode == "http":
+                    raise ConnectionError("This AE instance has no HTTP backend")
+                self._pipe = (pin, self._expected_session)
+                self.health = {**identity, "status":"ok", "engine":"AE2Claude", "transport":"pipe",
+                    "transports":{"http":False,"pipe":True}, "features":{"sessionGuard":True,
+                    "nativeOperations":["render_frames","pixel_probe"]}, "execution":{"busy":identity["busy"]}}
+                return
         try:
             req = urllib.request.Request(f'{self._base_url}/health')
             with _local_urlopen(req, timeout=5) as resp:
                 data = _read_bridge_response(resp)
                 if data.get('status') != 'ok':
                     raise ConnectionError("PyShiftAE health check failed")
+                expected = getattr(self, "_expected_session", None)
+                if expected is not None and data.get("sessionId") != expected:
+                    raise ConnectionError("AE instance changed; rediscover it before sending any commands")
+                if getattr(self, "port", None) == SECOND_BETA_PORT and not (
+                    data.get("features", {}).get("sessionGuard") and data.get("sessionId")
+                    and data.get("port") == self.port and data.get("engine") == "PyShiftAE"
+                    and data.get("hostSlot") == "beta-2"
+                ):
+                    raise ConnectionError("Unrecognized second Beta endpoint")
+                if pin is not None and (data.get("pid") != pin or data.get("port") != self.port):
+                    raise ConnectionError("AE pipe and HTTP endpoint refer to different instances")
+                self._pipe = None
+                if mode != "http" and data.get("transports", {}).get("pipe"):
+                    try:
+                        identity = local_pipe.hello(data["pid"], data["sessionId"])
+                        if identity["port"] != self.port:
+                            raise ConnectionError("AE pipe port mismatch")
+                        self._pipe = (identity["pid"],identity["sessionId"])
+                    except (OSError, KeyError, ValueError):
+                        if pin is not None or mode == "pipe":
+                            raise
+                if mode == "pipe" and not self._pipe:
+                    raise ConnectionError("AE native pipe required but unavailable")
                 self.health = data
+                self.health["transport"] = "pipe" if self._pipe else "http"
                 server_version = str(data.get('bridge_version') or '')
                 if server_version and not server_version.startswith('4.') and server_version.split('.', 1)[0] != __version__.split('.', 1)[0]:
                     raise ConnectionError(
@@ -648,6 +704,13 @@ class AEBridge:
                 f"Make sure AE is running with PyShiftAE plugin loaded. "
                 f"Error: {e}"
             )
+
+    def _for_session(self, request):
+        # Guard each dispatch, including keep-alive reconnects. Never retry a write.
+        session = getattr(self, "health", {}).get("sessionId")
+        if session:
+            request.add_header("X-AE-Session", session)
+        return request
 
     def close(self):
         """停止后台线程"""
@@ -725,17 +788,22 @@ class AEBridge:
         # auto-dismiss watchdog: it can race desktop inspection and swallow an
         # unrelated modal. Visible dialogs are handled explicitly after reading.
         request_id = None
-        data = (code if server_wraps else _wrap_jsx_for_structured_errors(code)).encode('utf-8')
-        req = urllib.request.Request(
-            f'{self._base_url}/jsx',
-            data=data,
-            headers={'Content-Type': 'text/plain; charset=utf-8', 'X-AE-Timeout-Ms': str(timeout)}
-        )
+        pipe = getattr(self, "_pipe", None)
+        data = (code if server_wraps and not pipe else _wrap_jsx_for_structured_errors(code)).encode('utf-8')
         try:
-            with _local_urlopen(req, timeout=max(timeout / 1000, 5)) as resp:
-                r = _read_bridge_response(resp)
-                if not isinstance(r.get('ok'), bool):
-                    raise ValueError('AE bridge response is missing a boolean ok field')
+            if pipe:
+                from ae2claude_mcp.local_pipe import exchange
+                r = exchange(*pipe, 1, data, timeout)
+            else:
+                req = urllib.request.Request(
+                    f'{self._base_url}/jsx',
+                    data=data,
+                    headers={'Content-Type': 'text/plain; charset=utf-8', 'X-AE-Timeout-Ms': str(timeout)}
+                )
+                with _local_urlopen(self._for_session(req), timeout=max(timeout / 1000, 5)) as resp:
+                    r = _read_bridge_response(resp)
+            if not isinstance(r.get('ok'), bool):
+                raise ValueError('AE bridge response is missing a boolean ok field')
         except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
             recovery = self._script_dialog_watchdog_status(request_id)
             payload = {
@@ -760,6 +828,8 @@ class AEBridge:
                 guarded = None
             if isinstance(guarded, dict) and _JSX_ERROR_KEY in guarded:
                 r = dict(guarded, ok=False, kind='jsx', error=guarded[_JSX_ERROR_KEY])
+            elif pipe and isinstance(guarded, dict) and "__jsx_error__" in guarded:
+                r = dict(guarded, ok=False, kind='jsx-native', error=guarded["__jsx_error__"])
             else:
                 self.last_jsx_error = None
                 return result
@@ -834,7 +904,7 @@ class AEBridge:
         WM_KEYDOWN, WM_KEYUP, VK_RETURN = 0x0100, 0x0101, 0x0D
 
         # Fail closed: an absent AE process must never target other applications.
-        ae_pid = self._find_ae_pid()
+        ae_pid = getattr(self, "health", {}).get("pid") or self._find_ae_pid()
         if not ae_pid:
             self._dismiss_running = False
             return
@@ -882,8 +952,9 @@ class AEBridge:
                  "(Get-Process -Name AfterFX,'AfterFX (Beta)' -ErrorAction SilentlyContinue).Id"],
                 capture_output=True, text=True, timeout=5
             )
-            if r.stdout.strip():
-                return int(r.stdout.strip().split()[0])
+            candidates = r.stdout.split()
+            if len(candidates) == 1:
+                return int(candidates[0])
         except Exception:
             pass
         return 0
@@ -900,7 +971,8 @@ class AEBridge:
         return self._native_diagnostics_payload()
 
     def _native_diagnostics_payload(self) -> dict:
-        return {"ok": bool(self.health.get('native')), "native": self.health.get('native'),
+        return {"ok": bool(self.health.get('native') or getattr(self,"_pipe",None)), "native": self.health.get('native'),
+                "transport": self.health.get("transport","http"), "pid": self.health.get("pid"),
                 "execution": self.health.get('execution'), "features": self.health.get('features', {}),
                 "hint": None if self.health.get('native') else 'Native telemetry requires the updated AEX.'}
 
@@ -4412,7 +4484,8 @@ return lines.join("\n");
                 raw=self._native_request("render_frames",dict(comp_id=cid,layer_id=lid,times=[t],downsample=factor))
                 if not raw.get("ok"):raise RuntimeError(raw.get("error","layer analysis failed"))
                 frame=raw["frames"][0]
-                px=np.frombuffer(zlib.decompress(base64.b64decode(frame["rgbaZlib"])),dtype=np.uint8).reshape(frame["height"],frame["width"],4)
+                rgba=frame["rgba"] if "rgba" in frame else zlib.decompress(base64.b64decode(frame["rgbaZlib"]))
+                px=np.frombuffer(rgba,dtype=np.uint8).reshape(frame["height"],frame["width"],4)
                 center=px[px.shape[0]//2,px.shape[1]//2].astype(int)
                 if center[3]==255 and np.all(px==center):
                     return dict(uniform=True,rgba=center.tolist(),center_rgba=center.tolist(),avg_rgba=center.tolist(),alpha_min=255,
@@ -4740,6 +4813,15 @@ return lines.join("\n");
         from ae_native_protocol import normalize_request
 
         payload = {"operation": operation, "arguments": normalize_request(operation, arguments)}
+        pipe = getattr(self, "_pipe", None)
+        if pipe and operation == "pixel_probe":
+            from ae2claude_mcp.local_pipe import pixels
+            return pixels(*pipe, payload["arguments"], min(600000,max(self.timeout,120)*1000))
+        if pipe and operation == "render_frames" and ("known_hashes" not in arguments or not self.port):
+            from ae2claude_mcp.local_pipe import frames
+            return frames(*pipe, payload["arguments"], min(600000,max(self.timeout,120)*1000))
+        if pipe and not self.port:
+            raise RuntimeError("This operation requires the Python compatibility backend")
         req = urllib.request.Request(
             f"{self._base_url}/native",
             data=json.dumps(payload, ensure_ascii=True, allow_nan=False).encode("utf-8"),
@@ -4748,7 +4830,7 @@ return lines.join("\n");
                      "X-AE-Wait-If-Busy-Ms":"300" if not operation.startswith("set_") and operation!="property_batch" else "0"},
         )
         try:
-            with _local_urlopen(req, timeout=max(self.timeout, 120)) as response:
+            with _local_urlopen(self._for_session(req), timeout=max(self.timeout, 120)) as response:
                 envelope = _read_bridge_response(response)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
@@ -4814,7 +4896,8 @@ return lines.join("\n");
         """Read bounded host command and render callbacks even while the AE dispatcher is busy."""
         if type(after) is not int or after<0:raise ValueError("invalid event cursor")
         req=urllib.request.Request(f"{self._base_url}/events?after={after}")
-        with _local_urlopen(req,timeout=5) as response:return _read_bridge_response(response)
+        with _local_urlopen(self._for_session(req), timeout=5) as response:
+            return _read_bridge_response(response)
 
     def set_native_stream_flag(self, layer_id: int, path: list, flag: str, value: bool,
                                comp_id: int = 0, dry_run: bool = True) -> dict:
@@ -4974,13 +5057,15 @@ return lines.join("\n");
 
     def _run_py(self, code: str, timeout: int = 30) -> str:
         """执行 Python 代码并返回 result 变量的值"""
+        if getattr(self, "_pipe", None) and not self.port:
+            raise RuntimeError("Python execution is disabled in pipe-only mode")
         data = code.encode('utf-8')
         req = urllib.request.Request(
             f'{self._base_url}/',
             data=data,
             headers={'Content-Type': 'text/plain; charset=utf-8'}
         )
-        with _local_urlopen(req, timeout=timeout) as resp:
+        with _local_urlopen(self._for_session(req), timeout=timeout) as resp:
             r = _read_bridge_response(resp)
         if r.get("ok"):
             val = r.get("result", "")

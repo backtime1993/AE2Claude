@@ -1,6 +1,8 @@
 """PyShiftAE bridge server for embedded AE Python."""
 
 import io
+import os
+import errno
 import hashlib
 import json
 import sys
@@ -15,10 +17,12 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
 import ae_window_placement
-from ae_bridge import installed_bridge_port
+from ae_bridge import SECOND_BETA_PORT, installed_bridge_port
 
 _AE_PORT = installed_bridge_port(__file__)
-BRIDGE_VERSION = "5.5.0"
+_DYNAMIC_PORT = False
+_BETA = Path(__file__).resolve().parents[2].name.casefold() == "adobe after effects (beta)"
+BRIDGE_VERSION = "5.6.0"
 _JSX_ERROR_KEY = "__ae2claude_error__"
 _EXECUTION_LOCK = threading.Lock()
 _EXECUTION_STATE = {"startedAt": None, "completed": 0, "busyRejected": 0}
@@ -35,12 +39,20 @@ def _serialized(operation):
             _EXECUTION_STATE["busyRejected"] += 1
             return {"ok": False, "kind": "busy", "error": "AE bridge is executing another operation",
                     "outcome": "not_started", "retrySafe": True}
+        shared = _TRANSPORT_STATE["pipe"]
+        if shared and not psc.pipe_acquire():
+            _EXECUTION_STATE["busyRejected"] += 1
+            _EXECUTION_LOCK.release()
+            return {"ok": False, "kind": "busy", "error": "Native pipe is busy",
+                    "outcome": "not_started", "retrySafe": True}
         _EXECUTION_STATE["startedAt"] = time.monotonic()
         try:
             return operation(*args, **kwargs)
         finally:
             _EXECUTION_STATE["completed"] += 1
             _EXECUTION_STATE["startedAt"] = None
+            if shared:
+                psc.pipe_release()
             _EXECUTION_LOCK.release()
     return guarded
 
@@ -66,6 +78,9 @@ _TRANSPORT_STATE = {
     "pipe": False,
 }
 _TRANSPORT_ERRORS = {}
+if psc is not None and getattr(psc, "pipe_session", lambda: "")():
+    _HOST_SESSION = psc.pipe_session()
+    _TRANSPORT_STATE["pipe"] = True
 
 
 def _plugin_artifact_payload():
@@ -97,22 +112,25 @@ def _health_payload():
         "status": "ok",
         "bridge_version": BRIDGE_VERSION,
         "sessionId": _HOST_SESSION,
+        "pid": os.getpid(),
+        "hostSlot": "dynamic" if _DYNAMIC_PORT else (
+            ("beta-2" if _AE_PORT == SECOND_BETA_PORT else "beta-1") if _BETA else "default"),
         "engine": "PyShiftAE",
         "module": "PyShiftCore" if psc is not None else None,
         "module_available": psc is not None,
         "python_version": sys.version.split()[0],
         "plugin_artifact": dict(_PLUGIN_ARTIFACT),
         "port": _AE_PORT,
-        "pipe": None,
+        "pipe": f"AE2Claude.v1.{os.getpid()}" if _TRANSPORT_STATE["pipe"] else None,
         "transports": {
             "http": _TRANSPORT_STATE["http"],
             "pipe": _TRANSPORT_STATE["pipe"],
         },
         "transport_errors": dict(_TRANSPORT_ERRORS),
         "native": native,
-        "execution": {"busy": _EXECUTION_LOCK.locked(), "elapsedMs": round((time.monotonic() - started) * 1000) if started else 0,
+        "execution": {"busy": _EXECUTION_LOCK.locked() or bool(_TRANSPORT_STATE["pipe"] and psc.pipe_busy()), "elapsedMs": round((time.monotonic() - started) * 1000) if started else 0,
                       "completed": _EXECUTION_STATE["completed"], "busyRejected": _EXECUTION_STATE["busyRejected"]},
-        "features": {"wrapsJsxErrors": True, "nativeDeadline": native is not None,
+        "features": {"sessionGuard": True, "wrapsJsxErrors": True, "nativeDeadline": native is not None,
                      "healthWhileBusy": True, "maxRequestBytes": _MAX_REQUEST_BYTES,
                      "nativeAutomation": getattr(psc, "native_snapshot", None) is not None,
                      "nativeOperations": [op for op, fn in OPERATIONS.items() if callable(getattr(psc, fn, None))],
@@ -302,6 +320,16 @@ class _AEHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _session_matches(self):
+        supplied = self.headers.get_all("X-AE-Session", [])
+        # Older primary clients remain usable. Secondary clients must pin a session.
+        if supplied == [_HOST_SESSION] or (not supplied and not _DYNAMIC_PORT and self.server.server_port != SECOND_BETA_PORT):
+            return True
+        self.close_connection = True
+        self._respond({"ok": False, "kind": "instance_changed", "error": "AE session changed or missing",
+                       "outcome": "not_started", "retrySafe": False})
+        return False
+
     def handle_one_request(self):
         if getattr(self.server,"stopping",False):
             self.close_connection=True
@@ -309,7 +337,7 @@ class _AEHandler(BaseHTTPRequestHandler):
         super().handle_one_request()
 
     def do_POST(self):
-        if not self._trusted_local_request():
+        if not self._trusted_local_request() or not self._session_matches():
             return
         path = self.path.rstrip("/")
         if path not in {"", "/exec", "/jsx", "/native"}:
@@ -342,6 +370,8 @@ class _AEHandler(BaseHTTPRequestHandler):
         if not self._trusted_local_request():
             return
         if self.path.startswith("/events?after=") and callable(getattr(psc,"host_events",None)):
+            if not self._session_matches():
+                return
             try:
                 after=int(self.path.split("=",1)[1])
                 if not 0<=after<2**63:raise ValueError("invalid event cursor")
@@ -359,7 +389,13 @@ class _AEHandler(BaseHTTPRequestHandler):
 
 class _AEHTTPServer(HTTPServer):
     """Bounded transport concurrency; AE/Python execution is still serialized."""
-    allow_reuse_address = True
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
     request_queue_size = 64
     daemon_threads = False
     block_on_close = True
@@ -394,11 +430,32 @@ class _AEHTTPServer(HTTPServer):
         self._workers.shutdown(wait=True)
 
 
+def _bind_editor(primary, secondary=None):
+    # Bind directly. A probe followed by bind can race simultaneous startups.
+    try:
+        return _AEHTTPServer(("127.0.0.1", primary), _AEHandler)
+    except OSError as exc:
+        if secondary is None or not (exc.errno == errno.EADDRINUSE
+                                     or getattr(exc, "winerror", None) in (10048, 10013)):
+            raise
+    return _AEHTTPServer(("127.0.0.1", secondary), _AEHandler)
+
+
 # Importing this module in tests/CLI must never occupy the live AE ports.
 _window_task = None
 if psc is not None:
     try:
-        _srv = _AEHTTPServer(("127.0.0.1", _AE_PORT), _AEHandler)
+        second = _BETA and Path(sys.executable).name.casefold() == "afterfx (beta).exe"
+        try:
+            _srv = _bind_editor(_AE_PORT, SECOND_BETA_PORT if second else None)
+        except OSError as err:
+            if not _TRANSPORT_STATE["pipe"] or (err.errno != errno.EADDRINUSE and getattr(err, "winerror", None) not in (10048,10013)):
+                raise
+            _srv = _bind_editor(0)
+            _DYNAMIC_PORT = True
+        _AE_PORT = _srv.server_port
+        if _TRANSPORT_STATE["pipe"]:
+            psc.pipe_http_port(_AE_PORT)
     except Exception:
         _TRANSPORT_ERRORS["http"] = traceback.format_exc()
     else:

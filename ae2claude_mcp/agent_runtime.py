@@ -12,6 +12,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 
+from ae_bridge import AEBridge, BETA_PORT, SECOND_BETA_PORT, configured_bridge_port
+
 from .capabilities import AGENT_PROTOCOL
 from .script_library import capture_method
 from .runtime import (
@@ -152,6 +154,31 @@ def _validate_operations(operations: list[dict[str, Any]], confirm: bool) -> lis
     return normalized
 
 
+def instance_ports():
+    primary = configured_bridge_port()
+    return (primary, SECOND_BETA_PORT) if primary == BETA_PORT else (primary,)
+
+
+def _check_target(target):
+    if not isinstance(target, dict) or set(target) not in ({"port","sessionId","file"}, {"pid","sessionId","file"}):
+        raise ValueError("copy the target from ae_instances")
+    if "pid" in target:
+        if type(target["pid"]) is not int or not 0 < target["pid"] < 2**32:
+            raise ValueError("invalid AE PID")
+    elif type(target["port"]) is not int or target["port"] not in instance_ports():
+        raise ValueError("target outside configured AE workspace")
+    if (not isinstance(target["sessionId"], str) or not re.fullmatch("[0-9a-f]{32}", target["sessionId"])
+            or not isinstance(target["file"], str) or not target["file"]):
+        raise ValueError("invalid AE session or project path")
+
+
+def target_bridge(target):
+    _check_target(target)
+    if "pid" in target:
+        return AEBridge(pid=target["pid"], expected_session=target["sessionId"])
+    return AEBridge(port=target["port"], expected_session=target["sessionId"])
+
+
 def execute_batch(
     operations: list[dict[str, Any]],
     *,
@@ -160,10 +187,25 @@ def execute_batch(
     confirm: bool = False,
     request_id: str | None = None,
     cancel_event: threading.Event | None = None,
+    target: dict | None = None,
 ) -> dict[str, Any]:
     require_enabled()
     normalized = _validate_operations(operations, confirm)
-    request_id = request_id or str(uuid.uuid4())
+    if target is not None:
+        _check_target(target)
+        if any(op["method"] in {"start_dismiss", "stop_dismiss", "dismiss_blocking_script_dialog"}
+               for op in normalized):
+            raise ValueError("desktop helpers cannot be routed by project")
+    key = request_id if request_id is not None else str(uuid.uuid4())
+    def run():
+        return _execute_normalized(normalized, dry_run, fail_fast, key, cancel_event, target)
+    if request_id is not None and not dry_run and any(op["risk"] != "read" for op in normalized):
+        from .receipts import once
+        return once(key, "batch", [normalized, target, fail_fast], run)
+    return run()
+
+
+def _execute_normalized(normalized, dry_run, fail_fast, request_id, cancel_event, target):
     started = time.perf_counter()
     EVENTS.emit("batch.started", requestId=request_id, operationCount=len(normalized), dryRun=dry_run)
 
@@ -193,7 +235,10 @@ def execute_batch(
     cancelled = False
     stop_reason = None
 
-    with bridge() as ae:
+    # Keep each request local. Never mutate process-wide AE2CLAUDE_PORT or
+    # reuse a cached client from another project, even on the same worker.
+    client = bridge() if target is None else target_bridge(target)
+    with client as ae:
         for index, item in enumerate(normalized):
             if cancel_event and cancel_event.is_set():
                 cancelled = True
@@ -206,6 +251,11 @@ def execute_batch(
                 stop_reason = "disabled"
                 break
             try:
+                if target is not None and ae.get_overview(0)["project"]["file"] != target["file"]:
+                    entries.append({"index": index, "ok": False, "error": "project_changed",
+                                    "outcome": "not_started"})
+                    stop_reason = "project_changed"
+                    break
                 args = resolve_references(item["args"], raw_results)
                 kwargs = resolve_references(item["kwargs"], raw_results)
                 value = getattr(ae, item["method"])(*args, **kwargs)
@@ -258,6 +308,7 @@ def execute_batch(
         "stopReason": stop_reason,
         "operationCount": len(normalized),
         "completedCount": len(entries),
+        **({"target": target} if target is not None else {}),
         "undoMode": "per-operation" if has_writes else "none",
         "singleUndoGroup": False,
         "durationMs": round((time.perf_counter() - started) * 1000, 3),

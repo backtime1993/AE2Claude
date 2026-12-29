@@ -141,7 +141,10 @@ def fetch(
         and [width, height] != [roi[2] - roi[0], roi[3] - roi[1]]
     ):
         raise ValueError("unexpected native pixel layout")
-    raw = unpack(payload.pop("rgbaZlib"), width * height * 4 * (depth // 8))
+    size = width * height * 4 * (depth // 8)
+    raw = payload.pop("rgba") if "rgba" in payload else unpack(payload.pop("rgbaZlib"), size)
+    if len(raw) != size:
+        raise ValueError("incomplete native pixel probe")
     arr = np.frombuffer(raw, dtype=dtype).reshape(height, width, 4)
     arr = arr.astype(np.float32, copy=False) / np.float32(white)
     return arr, payload

@@ -2,7 +2,7 @@
   "manifestVersion": 5,
   "id": "org.ae2claude.review",
   "name": "AE2Claude Review",
-  "version": "5.5.0",
+  "version": "5.6.0",
   "main": "index.html",
   "host": { "app": "aftereffects", "minVersion": "27.1.0" },
   "entrypoints": [

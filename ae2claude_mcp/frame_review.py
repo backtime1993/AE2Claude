@@ -94,7 +94,7 @@ def composition_state(ae, comp_id):
     return json.loads(ae.run_jsx("""(function(id){
         var p=app.project,c=id?p.itemByID(id):p.activeItem;
         if(!(c instanceof CompItem))throw Error("no_target_comp");
-        return JSON.stringify({project:p.file?p.file.fsName:null,revision:p.revision,dirty:p.dirty,
+        return JSON.stringify({project:p.file?p.file.fsName:null,rootId:p.rootFolder.id,revision:p.revision,dirty:p.dirty,
           activeId:p.activeItem?p.activeItem.id:null,compId:c.id,width:c.width,height:c.height,
           duration:c.duration,time:c.time,step:c.frameDuration,workArea:[c.workAreaStart,c.workAreaDuration]});
     })(%d)""" % comp_id))

@@ -47,6 +47,7 @@ class Motion(Target):
     max_side: Annotated[int, Field(ge=64, le=960)] = 480
     roi: Region | None = None
     loop: bool = False
+    trace_flashes: bool = True
     use_cache: bool = True
     since_cache: Token | None = None
     track_points: Annotated[
@@ -338,7 +339,9 @@ def _frames(ae, s, indices, first, roi, factor, target, hashes, reuse):
                     raise ValueError("invalid unchanged frame confirmation")
                 matched.append(i)
                 continue
-            raw = unpack(row["rgbaZlib"], width * height * 4)
+            raw = row["rgba"] if "rgba" in row else unpack(row["rgbaZlib"], width * height * 4)
+            if len(raw) != width * height * 4:
+                raise ValueError("incomplete native frame")
             received.append(i)
             if hashes is not None:
                 digest = frame_digest(width, height, raw)
@@ -372,6 +375,50 @@ def _ranges(indices, start):
     return spans
 
 
+_FLASH = """
+var c=p.itemByID(q.comp);
+if(!(c instanceof CompItem))throw Error("missing_comp");
+var out=[],keys=0,limit=false,scanned=0,fd=c.frameDuration;
+function hit(layer,kind,t,value){
+  var f=t/fd, base=Math.round(f);
+  for(var n=base-2;n<=base+2;n++){
+    if(!q.frames[String(n)] || Math.abs(n-f)>2.000001)continue;
+    if(out.length>=256){limit=true;return;}
+    out.push({frame:n,layerId:layer.id,index:layer.index,name:String(layer.name).slice(0,128),
+      enabled:layer.enabled,kind:kind,eventFrame:f,offset:f-n,opacity:value});
+  }
+}
+for(var i=1;i<=c.numLayers;i++){
+  if(i>2000 || out.length>=256){limit=true;break;}
+  var l=c.layer(i);scanned++;
+  hit(l,"in",l.inPoint,null);hit(l,"out",l.outPoint,null);
+  var tr=l.property("ADBE Transform Group"),op=tr?tr.property("ADBE Opacity"):null;
+  if(!op)continue;
+  for(var k=1;k<=op.numKeys;k++){
+    if(keys>=10000 || out.length>=256){limit=true;break;}
+    keys++;
+    hit(l,"opacity",op.keyTime(k),op.keyValue(k));
+  }
+}
+return JSON.stringify({ok:true,candidates:out,truncated:limit,layersScanned:scanned,keysScanned:keys});
+"""
+
+
+def flash_sources(ae, comp_id, findings):
+    from .host import jsx
+
+    # A bright pulse is the frame between the rising and falling edges.
+    frames = sorted({r["frame"] - int(r["reason"] == "brightness_reversal")
+                     for r in findings if r["reason"] in ("cut_or_flash", "brightness_reversal")})
+    if not frames:
+        return {"frames": [], "candidates": [], "truncated": False}
+    result = jsx(ae, _FLASH, comp=comp_id, frames={str(i):True for i in frames[:64]})
+    result["frames"] = frames[:64]
+    result["truncated"] = result["truncated"] or len(frames) > 64
+    result["scope"] = "Nearest layer boundaries and opacity keys within two frames. Candidates, not causal proof."
+    result["candidates"].sort(key=lambda row: (row["frame"], abs(row["offset"]), row["index"]))
+    return result
+
 def analyze(ae, q: Motion):
     require_enabled()
     prune_if_due()
@@ -404,7 +451,7 @@ def analyze(ae, q: Motion):
         "step": before["step"],
         "duration": before["duration"],
         "shape": list(shape),
-        "options": q.model_dump(exclude={"since_cache", "use_cache", "track_points"}),
+        "options": q.model_dump(exclude={"since_cache", "use_cache", "track_points", "trace_flashes"}),
     }
     can_cache = bool(
         q.use_cache
@@ -441,6 +488,11 @@ def analyze(ae, q: Motion):
     if q.loop:
         seam = pair(arrays[-1], arrays[0], scale) if {0, count - 1} & dirty else meta["seam"]
     findings = assess(pairs, q.start_frame, seam)
+    sources = None
+    if q.trace_flashes and hasattr(ae, "run_jsx"):
+        sources = flash_sources(ae, q.comp_id, findings)
+        if sources["frames"]:
+            verify(ae, before)
     key = None
     if can_cache:
         key = (
@@ -472,6 +524,7 @@ def analyze(ae, q: Motion):
         "pairs": pairs,
         "loopPair": seam,
         "findings": findings,
+        "flashSources": sources,
         "analysisSize": [ow, oh],
         "roi": q.roi,
         "frameStep": before["step"],

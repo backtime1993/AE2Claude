@@ -137,11 +137,13 @@ _session = threading.local()
 
 def bridge(*, fresh: bool = False) -> AEBridge:
     port = int(os.environ.get("AE2CLAUDE_PORT", "18889"))
+    pid = int(os.environ["AE2CLAUDE_PID"]) if os.environ.get("AE2CLAUDE_PID") else None
     timeout = int(os.environ.get("AE2CLAUDE_TIMEOUT", "30"))
     cached = getattr(_session, "client", None)
-    if (fresh or cached is None or (cached.port, cached.timeout) != (port, timeout)
+    if (fresh or cached is None or getattr(cached, "_pid", None) != pid
+            or (pid is None and cached.port != port) or cached.timeout != timeout
             or time.monotonic() >= _session.expires):
-        cached = AEBridge(port=port, timeout=timeout)
+        cached = AEBridge(pid=pid, timeout=timeout) if pid is not None else AEBridge(port=port, timeout=timeout)
         _session.client = cached
         _session.expires = time.monotonic() + 5
     return cached

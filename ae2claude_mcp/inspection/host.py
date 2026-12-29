@@ -66,6 +66,8 @@ def state(ae, comp_id, *frames):
 
 def verify(ae, before):
     after = state(ae, before["compId"])
+    if before.get("rootId") != after.get("rootId"):
+        raise RuntimeError("project_changed_during_inspection")
     for key in ("project", "revision", "compId", "step", "duration", "width", "height"):
         if after[key] != before[key]:
             raise RuntimeError("project_changed_during_inspection")

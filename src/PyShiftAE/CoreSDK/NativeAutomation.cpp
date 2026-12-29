@@ -1,4 +1,10 @@
 #include "NativeAutomation.h"
+#include "LocalPipe.h"
+#include "ScriptJson.h"
+#include "UtilitySuites.h"
+#include <filesystem>
+#include <sstream>
+#include <iomanip>
 #include "HostEvents.h"
 #include "NativeAutomationValidation.h"
 #include "Core.h"
@@ -268,10 +274,7 @@ AEGP_StreamValue2 pack(AEGP_StreamRefH stream, AEGP_StreamType type, const Value
 
 thread_local int deadlineMs = 120000;
 
-template<typename F> auto dispatch(F function) {
-    // Parse Python input before releasing the GIL; only plain C++ data crosses
-    // the queue. Convert the result to Python after reacquiring the GIL.
-    py::gil_scoped_release release;
+template<typename F> auto dispatchSdk(F function, int timeout) {
     auto message = enqueueSyncTask([fn = std::move(function)]() {
 #ifdef _WIN32
         HWND window = nullptr;
@@ -281,10 +284,14 @@ template<typename F> auto dispatch(F function) {
 #endif
         return fn();
     });
-    message->waitFor(std::chrono::milliseconds(deadlineMs));
+    message->waitFor(std::chrono::milliseconds(timeout));
     return message->getResult();
 }
 
+template<typename F> auto dispatch(F function) {
+    py::gil_scoped_release release;
+    return dispatchSdk(std::move(function),deadlineMs);
+}
 
 struct RenderOptions {
     Sdk& sdk;
@@ -865,7 +872,101 @@ AEGP_LayerH resolveAgentTarget(int compID,int id,int index,const std::string& na
     return found;
 }
 
+// The pipe worker uses the same SDK implementations, without a Python GIL.
+LocalPipe::Reply LocalPipe::sdkRequest(const LocalPipe::Request& req) {
+    if (req.op==Script) {
+        if (req.body.empty() || req.body.find('\0')!=std::string::npos)
+            throw std::invalid_argument("invalid_script; outcome=not_started");
+        auto result=dispatchSdk([code=req.body](){return ExecuteScript(code);},req.timeout);
+        if(result.error && result.value.empty())throw std::runtime_error("ExecuteScript failed");
+        return {"{\"ok\":true,\"result\":"+ScriptJsonQuote(result.value)+"}",{}};
+    }
+    if(req.op==SaveCopy){
+        auto split=req.body.find('\0');
+        if(split==std::string::npos || req.body.find('\0',split+1)!=std::string::npos)
+            throw std::invalid_argument("bad_copy_request; outcome=not_started");
+        auto dest=req.body.substr(split+1);
+        auto expected=req.body.substr(0,split);
+        auto path=std::filesystem::u8path(dest);
+        if(!path.is_absolute() || path.filename()!=L"rehearsal.aep" ||
+            path.parent_path().parent_path().filename()!=L"AE2Claude-Rehearsals" ||
+            path.lexically_normal()!=path || std::filesystem::exists(path))
+            throw std::invalid_argument("invalid_rehearsal_path; outcome=not_started");
+        dispatchSdk([=]{
+            Sdk sdk;
+            auto proj=project(sdk);
+            auto identity=[](){
+                return ExecuteScript("(function(){var p=app.project;return [p.revision,p.rootFolder.id,p.activeItem?p.activeItem.id:0,p.dirty?1:0,p.file?p.file.fsName:''].join('|');})()").value;
+            };
+            if(expected.empty() || identity()!=expected || std::filesystem::exists(path))
+                throw std::runtime_error("source_changed; outcome=not_started");
+            auto name=convertUTF8ToUTF16(dest);
+            check(sdk.projects->AEGP_SaveProjectToPath(proj,name.data()),"rehearsal_copy");
+            if(identity()!=expected)throw std::runtime_error("source_changed_after_copy");
+            return true;
+        },req.timeout);
+        return {"{\"ok\":true,\"sourceUnchanged\":true}",{}};
+    }
+    if(req.op==Pixels){
+        int32_t args[10]; double time=0;
+        if(req.body.size()!=sizeof args+sizeof time)
+            throw std::invalid_argument("invalid_pixel_packet; outcome=not_started");
+        std::memcpy(args,req.body.data(),sizeof args);
+        std::memcpy(&time,req.body.data()+sizeof args,sizeof time);
+        if(!std::isfinite(time) || time<0 || args[3]<0 || args[3]>2)
+            throw std::invalid_argument("invalid_pixel_args; outcome=not_started");
+        const int depth=args[4];
+        std::string stage=args[3]==0?"output":(args[3]==1?"before":"after");
+        std::vector<int> roi;
+        if(args[6] || args[7] || args[8] || args[9])roi.assign(args+6,args+10);
+        auto data=dispatchSdk([=]{
+            return inspectPixels(args[0],args[1],args[2],stage,time,depth,roi,args[5]);
+        },req.timeout);
+        std::ostringstream meta;
+        meta.imbue(std::locale::classic());
+        meta<<"{\"ok\":true,\"backend\":\"aegp-native\",\"dispatches\":1,\"revision\":"
+            <<ScriptJsonQuote(NativeAutomation::kRevision)<<",\"width\":"<<data.width<<",\"height\":"<<data.height
+            <<",\"worldWidth\":"<<data.fullWidth<<",\"worldHeight\":"<<data.fullHeight
+            <<",\"effectMatchName\":"<<ScriptJsonQuote(data.matchName)<<",\"depth\":"<<depth
+            <<",\"encoding\":\""<<(depth==32?"rgba-f32le":depth==16?"rgba-u16le":"rgba-u8")
+            <<"\",\"white\":"<<(depth==32?1:depth==16?PF_MAX_CHAN16:PF_MAX_CHAN8)<<"}";
+        LocalPipe::Reply out{meta.str(),{}};
+        out.planes.push_back(std::move(data.rgba));
+        return out;
+    }
+    if(req.op!=Frames || req.body.size()<9*sizeof(int32_t))
+        throw std::invalid_argument("invalid_frame_packet; outcome=not_started");
+    int32_t a[9];std::memcpy(a,req.body.data(),sizeof a);
+    const int count=a[4];
+    if(a[0]<0 || a[1]<0 || a[2]<1 || a[2]>16 || (a[3]!=0 && a[3]!=1) || count<0 || count>16 ||
+       req.body.size()!=sizeof a+sizeof(double)*count)
+        throw std::invalid_argument("invalid_frame_args; outcome=not_started");
+    std::vector<double> times(count);
+    if(count)std::memcpy(times.data(),req.body.data()+sizeof a,sizeof(double)*count);
+    std::vector<int> roi;
+    if(a[5] || a[6] || a[7] || a[8])roi.assign(a+5,a+9);
+    auto b=dispatchSdk([=]{return renderFrames(a[0],a[1],times,a[2],roi,a[3]!=0);},req.timeout);
+    LocalPipe::Reply out;
+    std::ostringstream meta;
+    meta.imbue(std::locale::classic());
+    meta<<std::setprecision(17)<<"{\"ok\":true,\"backend\":\"aegp-native\",\"dispatches\":1,\"revision\":"
+        <<ScriptJsonQuote(NativeAutomation::kRevision)<<",\"compId\":"<<b.id<<",\"comp\":"<<ScriptJsonQuote(b.name)
+        <<",\"width\":"<<b.width<<",\"height\":"<<b.height<<",\"frames\":[";
+    for(auto& f:b.frames){
+        if(!out.planes.empty())meta<<',';
+        meta<<"{\"width\":"<<f.width<<",\"height\":"<<f.height<<",\"time\":"<<f.time
+            <<",\"receiptId\":"<<ScriptJsonQuote(f.receiptId)<<",\"viewConverted\":"<<(f.viewConverted?"true":"false")<<"}";
+        out.planes.push_back(std::move(f.rgba));
+    }
+    meta<<"]}";out.json=meta.str();return out;
+}
+
 void bindNativeAutomation(py::module_& m) {
+    m.def("pipe_session", &LocalPipe::session);
+    m.def("pipe_http_port", &LocalPipe::registerHttp);
+    m.def("pipe_acquire", &LocalPipe::acquire);
+    m.def("pipe_busy", &LocalPipe::busy);
+    m.def("pipe_release", &LocalPipe::release);
     m.def("host_events",[](uint64_t after){
         py::list rows;
         for(const auto& e:HostEvents::since(after))rows.append(py::dict("sequence"_a=e.sequence,"type"_a=e.type,"job"_a=e.job,"item"_a=e.item,"detail"_a=e.detail));

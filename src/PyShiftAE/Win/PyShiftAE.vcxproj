@@ -190,7 +190,7 @@
     <ClCompile>
       <Optimization>MaxSpeed</Optimization>
       <AdditionalIncludeDirectories>$(VCPKG_INSTALLED)\x64-windows-static\include;$(PYBIND11_DIR)\include;$(PYTHON_DIR)\include;..\..\..\Headers;..\..\..\Headers\SP;..\..\..\Headers\Win;..\..\..\Resources;..\..\..\Util;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>BOOST_ALL_STATIC_LINK;MSWindows;WIN32;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;BOOST_ALL_STATIC_LINK;MSWindows;WIN32;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PrecompiledHeader>
       </PrecompiledHeader>
       <PrecompiledHeaderFile>AE_Effect.h</PrecompiledHeaderFile>
@@ -403,6 +403,7 @@
     <ClCompile Include="..\CoreLib\PyCore.cpp" />
     <ClCompile Include="..\CoreSDK\CollectionSuites.cpp" />
     <ClCompile Include="..\CoreSDK\NativeAutomation.cpp" />
+    <ClCompile Include="..\CoreSDK\LocalPipe.cpp" />
     <ClCompile Include="..\CoreSDK\CompSuites.cpp" />
     <ClCompile Include="..\CoreSDK\Core.cpp" />
     <ClCompile Include="..\CoreSDK\EffectSuites.cpp" />

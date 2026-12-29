@@ -14,7 +14,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from . import __version__
 from .inspection import api as inspection
 from .catalog import prepare_script, resolve_script, search_scripts
-from .agent_runtime import EVENTS, JOBS, execute_batch
+from .agent_runtime import EVENTS, JOBS, execute_batch, instance_ports
 from .capabilities import capabilities
 from .checkpoints import create_checkpoint, list_checkpoints, protected_checkpoint, revert_checkpoint
 from .previews import render_preview
@@ -58,7 +58,7 @@ class BridgeMCP(FastMCP):
 
 mcp = BridgeMCP(
     "AE2Claude",
-    instructions="Inspect the AE project first. Search MoBar Panel 2 by Chinese name or command ID with ae_tools or ae_mobar_help. Discover named actions and schemas with ae_tools, then use ae_invoke. Never replay ambiguous writes. Use ae_apply_plan with snapshot.expected and one undo group; inspect actual frames after edits.",
+    instructions="Inspect the AE project first. Search MoBar Panel 2 by Chinese name or command ID with ae_tools or ae_mobar_help. Discover named actions and schemas with ae_tools, then use ae_invoke. Choose a unique request_id before writing when supported. On disconnect query ae_receipt via ae_invoke. Never replay ambiguous writes. Use ae_apply_plan with snapshot.expected and one undo group. Inspect frames after edits. Use ae_instances to target a specific editor, ae_rehearse_edit for a copy, and ae_watch_impact to check shared comps.",
     json_response=True,
 )
 
@@ -320,8 +320,57 @@ def ae_diagnose() -> dict[str, Any]:
 
 
 @mcp.tool()
+def ae_instances() -> dict[str, Any]:
+    """发现本机 AE 原生管道与旧版实例，按 PID 和会话去重。把所选 target 原样交给 ae_instance_batch。"""
+    from .local_pipe import discover
+    require_enabled()
+    instances, unavailable = [], []
+    discovered = discover()
+    occupied = set()
+    for item in discovered:
+        pid, session = item["pid"], item["sessionId"]
+        if item["port"]:
+            occupied.add(item["port"])
+        try:
+            with AEBridge(pid=pid, expected_session=session) as ae:
+                overview = ae.get_overview(0)
+                target = {"pid":pid, "sessionId":session, "file":overview["project"]["file"]}
+                instances.append({"target":target, "pid":pid, "port":item["port"], "sessionGuard":True,
+                                  "transport":ae.health["transport"], "overview":overview})
+        except Exception as exc:
+            unavailable.append({"pid":pid, "error":str(exc)})
+    for port in instance_ports():
+        if port in occupied:
+            continue
+        try:
+            with AEBridge(port=port) as ae:
+                if ae.health.get("engine") != "PyShiftAE" or ae.health.get("port") != port:
+                    raise ConnectionError("unexpected AE bridge")
+                session = ae.health.get("sessionId")
+                if not session:
+                    raise ConnectionError("no AE session identity")
+                overview = ae.get_overview(0)
+                target = {"port": port, "sessionId": session, "file": overview["project"]["file"]}
+                instances.append({"target": target, "pid": ae.health.get("pid"),
+                                  "sessionGuard": bool(ae.health.get("features", {}).get("sessionGuard")),
+                                  "overview": overview})
+        except Exception as exc:
+            unavailable.append({"port": port, "error": str(exc)})
+    return {"ok": bool(instances), "instances": instances, "unavailable": unavailable}
+
+
+@mcp.tool()
+def ae_instance_batch(target: dict[str, Any], operations: list[dict[str, Any]],
+                      dry_run: bool = False, confirm: bool = False, request_id: str | None = None) -> dict[str, Any]:
+    """双开专用。Copy one ae_instances target. Stop on session or project change. Never fall back."""
+    if not target:
+        raise ValueError("choose an explicit ae_instances target")
+    return execute_batch(operations, target=target, dry_run=dry_run, confirm=confirm, request_id=request_id)
+
+
+@mcp.tool()
 def ae_overview(layer_limit: int = 40) -> dict[str, Any]:
-    """Read current project path/dirty flag, active comp, time, work area and a bounded layer summary in one dispatch. layer_limit=0 skips layers."""
+    """Read the default project, dirty state, comp and layers. For two Beta editors use ae_invoke with ae_instances then ae_instance_batch. layer_limit=0 skips layers."""
     require_enabled()
     layer_limit = 0 if layer_limit == 0 else max(1, min(layer_limit, 200))
     with bridge() as ae:
@@ -561,7 +610,7 @@ def ae_batch(
     confirm: bool = False,
     request_id: str | None = None,
 ) -> dict[str, Any]:
-    """Execute method calls with $0.field result references and per-method undo."""
+    """Execute methods with $0.field references and per-method undo. Supply a unique request_id for durable write deduplication. Inspect ae_receipt after a disconnect."""
     return execute_batch(
         operations,
         dry_run=dry_run,
@@ -569,6 +618,14 @@ def ae_batch(
         confirm=confirm,
         request_id=request_id,
     )
+
+
+@mcp.tool()
+def ae_receipt(request_id: str) -> dict[str, Any]:
+    """查询写入回执。Read a durable local result by request_id without contacting AE. Never replay unknown writes."""
+    from .receipts import lookup
+    require_enabled()
+    return lookup(request_id)
 
 
 @mcp.tool()
@@ -648,11 +705,18 @@ def ae_exec(
     checkpoint_label: str | None = None,
     timeout_ms: int = 60_000,
     confirm: bool = False,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute raw ExtendScript synchronously (max 120 s). For longer work use ae_submit with run_jsx. Always confirm-gated."""
     require_enabled()
     authorize("destructive", confirm=confirm)
     timeout_ms = _sync_script_timeout(timeout_ms)
+    from .receipts import once
+    return once(request_id, "script", [code,checkpoint_label,timeout_ms],
+                lambda: _execute_jsx_once(code,checkpoint_label,timeout_ms))
+
+
+def _execute_jsx_once(code, checkpoint_label, timeout_ms):
     with bridge() as ae:
         checkpoint = (
             protected_checkpoint(ae, checkpoint_label)
@@ -840,30 +904,65 @@ from .authoring import Actions
 
 @mcp.tool()
 def ae_apply_plan(comp_id: int, operations: list[dict], dry_run: bool = True,
-                  expected: dict | None = None, undo_name: str = "AE2Claude", confirm: bool = False) -> dict:
+                  expected: dict | None = None, undo_name: str = "AE2Claude", confirm: bool = False,
+                  request_id: str | None = None) -> dict:
     """Create layers and curves across one comp in one undo group. Named @refs, integer frames, AE ease in percent. Pass snapshot.expected to detect concurrent changes."""
     from .authoring import apply, plan_risk
     require_enabled()
     items=[o.model_dump() if hasattr(o,"model_dump") else o for o in operations]
     if not dry_run:
         authorize(plan_risk(items),confirm=confirm)
-    with bridge() as ae:
-        return apply(ae,comp_id,items,dry_run,expected,undo_name)
+    from .receipts import once
+    def run():
+        with bridge() as ae:
+            return apply(ae,comp_id,items,dry_run,expected,undo_name)
+    return once(None if dry_run else request_id, "apply_plan", [comp_id, items, expected, undo_name], run)
 
 
 @mcp.tool(structured_output=False)
 def ae_edit_shot(comp_id: int, operations: list[dict], dry_run: bool = True,
                  expected: dict | None = None, frames: list[int] | None = None,
                  roi: list[int] | None = None, save_current_aep: bool = False,
-                 undo_name: str = "AE2Claude Shot", confirm: bool = False) -> CallToolResult:
-    """Edit one saved comp with ae_apply_plan operations. Preflight returns expected. Apply with dry_run=false for a checkpoint, one undo, frame checks, full work area and A/B grids. Optional 1..8 frame numbers or source-pixel ROI. Saving dirty edits requires explicit consent. Never retry an uncertain write."""
+                 undo_name: str = "AE2Claude Shot", confirm: bool = False,
+                 watches: list[dict] | None = None, request_id: str | None = None) -> CallToolResult:
+    """Edit a saved comp in one undo group with checkpoint, full work area and A/B grids. Preflight returns expected. Optional 1..8 frame numbers or source-pixel ROI. Supply watches as in ae_watch_impact to check protected frames. Supply a unique request_id and query ae_receipt on disconnect. Saving dirty edits requires consent."""
     from .shot import edit_shot
     result = edit_shot(comp_id, operations, dry_run=dry_run, expected=expected, frames=frames, roi=roi,
-                       save_current_aep=save_current_aep, undo_name=undo_name, confirm=confirm)
+                       save_current_aep=save_current_aep, undo_name=undo_name, confirm=confirm,
+                       watches=watches, request_id=request_id)
     try:
         return _review_result(result, [result[k]["grid"] for k in ("before","after") if k in result])
     except Exception as exc:
         return _image_result({**result, "imageWarning": str(exc)}, [])
+
+
+@mcp.tool()
+def ae_watch_impact(comp_id: int, watches: list[dict], threshold: int = 3, dry_run: bool = False) -> dict:
+    """List downstream comps and sample full frames before editing. Each watch has comp_id, increasing zero-based frames, expect (change, unchanged, observe) and optional allowed regions [[left,top,right,bottom]] with exclusive ends. Dry run lists coverage only."""
+    from . import impact
+    require_enabled()
+    with bridge() as ae:
+        return impact.plan(ae, comp_id, watches) if dry_run else impact.capture(ae, comp_id, watches, threshold)
+
+
+@mcp.tool()
+def ae_verify_impact(baseline: str) -> dict:
+    """Check the same project against ae_watch_impact. Report out-of-region changes, unstable pixels and unobserved compositions. Never replay writes."""
+    from . import impact
+    require_enabled()
+    with bridge() as ae:
+        return impact.compare(ae, baseline)
+
+
+@mcp.tool()
+def ae_rehearse_edit(source: dict, blank: dict, comp_id: int, operations: list[dict],
+                     dry_run: bool = True, expected: dict | None = None,
+                     request_id: str | None = None, confirm: bool = False,
+                     watches: list[dict] | None = None) -> dict:
+    """Preflight a plan with two ae_instances targets of identical AE version. Apply only to a disposable copy in the empty peer using expected, confirm=true and unique request_id. Leave both instances open. Dirty sources require native copy support. Optional watches as in ae_watch_impact."""
+    from .rehearsal import rehearse
+    return rehearse(source, blank, comp_id, operations, dry_run=dry_run, expected=expected,
+                    request_id=request_id, confirm=confirm, watches=watches)
 
 
 @mcp.tool()
@@ -942,7 +1041,7 @@ async def ae_tools(query: str = "") -> dict:
     panel_matches = {mobar.tool_name(e) for e in mobar.manifest()["commands"] if query and mobar.matches(e, query)}
     panel_matches.update("ae_"+name for name,(_,_,help_text) in inspection.ACTIONS.items()
                          if query and query.casefold() in help_text.casefold())
-    if query in ("ae_apply_plan","ae_edit_shot"):
+    if query in ("ae_apply_plan","ae_edit_shot","ae_rehearse_edit"):
         from pydantic import TypeAdapter
         schema=TypeAdapter(Actions).json_schema()
         entry=next(v for v in values if v.name==query)

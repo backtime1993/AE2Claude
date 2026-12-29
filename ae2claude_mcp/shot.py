@@ -42,7 +42,8 @@ def _capture(ae, state, frames, roi):
 
 
 def edit_shot(comp_id: int, operations: list[dict], *, dry_run=True, expected=None, frames=None,
-              roi=None, save_current_aep=False, undo_name="AE2Claude Shot", confirm=False):
+              roi=None, save_current_aep=False, undo_name="AE2Claude Shot", confirm=False,
+              watches=None, request_id=None):
     if type(comp_id) is not int or comp_id < 1:
         raise ValueError("explicit positive composition ID required")
     if not all(type(x) is bool for x in (dry_run, save_current_aep, confirm)):
@@ -52,11 +53,15 @@ def edit_shot(comp_id: int, operations: list[dict], *, dry_run=True, expected=No
     if not dry_run:
         authorize(authoring.plan_risk(operations), confirm=confirm)
     require_enabled()
-    with bridge() as ae:
-        return _edit(ae, comp_id, operations, dry_run, expected, frames, roi, save_current_aep, undo_name)
+    from .receipts import once
+    def run():
+        with bridge() as ae:
+            return _edit(ae, comp_id, operations, dry_run, expected, frames, roi, save_current_aep, undo_name, watches)
+    return once(None if dry_run else request_id, "edit_shot",
+                [comp_id, operations, expected, frames, roi, save_current_aep, undo_name, watches], run)
 
 
-def _edit(ae, comp_id, operations, dry, expected, frames, roi, save, name):
+def _edit(ae, comp_id, operations, dry, expected, frames, roi, save, name, watches=None):
     report = {"ok": False, "outcome": "not_started", "dryRun": dry, "stage": "preflight"}
     try:
         state = frame_review.composition_state(ae, comp_id)
@@ -73,6 +78,9 @@ def _edit(ae, comp_id, operations, dry, expected, frames, roi, save, name):
         preview = frame_review.preview_plan(state["width"], state["height"], len(frames),
                                             purpose="detail" if roi else "motion", available=available, roi=roi)
         report.update(frames=frames, preview=preview, fullWorkArea=True, dirty=state["dirty"])
+        if watches is not None:
+            from . import impact
+            report["impactPlan"] = impact.plan(ae, comp_id, watches)
         if not state["project"]:
             raise ValueError("save_project_before_edit")
         if state["dirty"] and not save:
@@ -89,6 +97,8 @@ def _edit(ae, comp_id, operations, dry, expected, frames, roi, save, name):
             raise RuntimeError("project_changed_after_checkpoint")
         report["stage"] = "before"
         report["before"] = _capture(ae, state, frames, roi)
+        if watches is not None:
+            report["impactBefore"] = impact.capture(ae, comp_id, watches)
         require_enabled()
         if frame_review.composition_state(ae, comp_id) != state:
             raise RuntimeError("context_changed_before_apply")
@@ -123,6 +133,15 @@ def _edit(ae, comp_id, operations, dry, expected, frames, roi, save, name):
         report.update(ok=True, stage="complete", outcome="applied",
                       visibleChange=any(x["changedPixels"] for x in report["comparisons"]),
                       visualApproval="pending", metric="8-bit sampled preview pixels, threshold 8")
+        if watches is not None:
+            report.update(ok=False, stage="impact", outcome="applied_unverified")
+            report["impactReview"] = impact.compare(ae, report["impactBefore"]["baseline"])
+            if frame_review.composition_state(ae, comp_id) != after:
+                raise RuntimeError("project_changed_during_review")
+            if report["impactReview"]["ok"]:
+                report.update(ok=True, stage="complete", outcome="applied")
+            else:
+                report.update(outcome="applied_review_failed", error="check_impact_report", retrySafe=False)
         from .review import attach
         attach("edit_shot", report)
     except Exception as exc:

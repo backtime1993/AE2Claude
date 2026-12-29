@@ -31,10 +31,13 @@ def prune_previews(*, max_age_hours: int = 24) -> int:
     # Only expire files bearing the prefixes produced by our preview pipeline.
     root = preview_root()
     patterns = ("frame-*.png", "grid-*.png", "diff-*.png", "compare-*.png",
-                "capture-*.json", "model-*.webp", "ae-ui-*.png",
+                "capture-*.json", "model-*.webp", "ae-ui-*.png", "impact56-*.json", "impact56-*.png",
                 "motion55-*.bin", "probe55-*.npy", "review55-*.json", "review55-*.html")
     for path in (path for pattern in patterns for path in root.glob(pattern)):
         try:
+            if path.name.startswith("impact56-") and not re.fullmatch(
+                    r"impact56-[a-f0-9]{32}(?:\.json|-\d{1,2}-(?:base|noise)\.png)", path.name):
+                continue
             if path.name.startswith(("motion55-","probe55-","review55-")) and not re.fullmatch(
                     r"(?:motion55-[a-f0-9]{32}\.bin|probe55-[a-f0-9]{32}\.npy|review55-[a-f0-9]{32}\.(?:json|html))",
                     path.name):
@@ -222,10 +225,11 @@ def _native_thumbnail(record, max_width, path, tiles):
     from PIL import Image
 
     width, height = record["width"], record["height"]
-    compressed = base64.b64decode(record["rgbaZlib"], validate=True)
+    binary = "rgba" in record
+    compressed = record["rgba"] if binary else base64.b64decode(record["rgbaZlib"], validate=True)
     # Some AE versions omit receipt IDs. The pixel payload also distinguishes
     # differently transformed views of the same host checkout.
-    key = (width, height, max_width, hashlib.sha256(compressed).digest())
+    key = (width, height, max_width, binary, hashlib.sha256(compressed).digest())
     with _cache_lock:
         cached = _native_previews.get(key)
         if cached is not None:
@@ -236,7 +240,7 @@ def _native_thumbnail(record, max_width, path, tiles):
             tiles.append(Image.frombytes("RGBA", (cached.width, cached.height), cached.rgba))
         return cached, True
 
-    pixels = zlib.decompress(compressed)
+    pixels = compressed if binary else zlib.decompress(compressed)
     if len(pixels) != width * height * 4:
         raise ValueError("incomplete native frame")
     image = Image.frombytes("RGBA", (width, height), pixels)

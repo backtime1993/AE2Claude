@@ -38,7 +38,7 @@ ACTIONS = {
     "analyze_motion": (
         motion.Motion,
         motion.analyze,
-        "连续运动 光流 跟踪 轮廓 缓存 循环 抖动 跳帧 穿帮 | All frames in an inclusive interval. track_points are first-frame composition [x,y] pairs. Pass cache.id as since_cache to reuse host-validated frames.",
+        "连续运动 光流 跟踪 轮廓 缓存 循环 抖动 跳帧 闪帧溯源 穿帮 | All frames in an inclusive interval. track_points are first-frame composition [x,y] pairs. Pass cache.id as since_cache to reuse host-validated frames. trace_flashes correlates brightness jumps with layer boundaries and opacity keys.",
     ),
     "video_changes": (
         motion.Changes,
